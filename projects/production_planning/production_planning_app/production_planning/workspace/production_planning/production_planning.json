@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\":\"aB1cDe\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Production Plan\",\"col\":3}}]",
+ "content": "[{\"id\":\"aB1cDe\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Production Schedule\",\"col\":3}}]",
  "creation": "2024-01-01 10:00:00.000000",
  "doctype": "Workspace",
  "hide_custom": 0,
@@ -14,8 +14,8 @@
  "shortcuts": [
   {
    "color": "Orange",
-   "label": "Production Plan",
-   "link_to": "Production Plan",
+   "label": "Production Schedule",
+   "link_to": "Production Schedule",
    "type": "DocType"
   }
  ],
@@ -23,9 +23,9 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Production Plan",
+   "label": "Production Schedule",
    "link_count": 0,
-   "link_to": "Production Plan",
+   "link_to": "Production Schedule",
    "link_type": "DocType",
    "onboard": 1,
    "type": "Link"

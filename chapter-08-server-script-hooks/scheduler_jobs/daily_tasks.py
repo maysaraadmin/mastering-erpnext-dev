@@ -34,30 +34,31 @@ def send_payment_reminder_email(invoice, days_overdue):
 		frappe.sendmail(
 			recipients=[customer_email],
 			subject=_('Payment Reminder: Invoice {0}').format(invoice.name),
-			template='payment_reminder',
-			args={
-				'invoice': invoice.name,
-				'customer_name': invoice.customer_name,
-				'due_date': invoice.due_date,
-				'outstanding_amount': invoice.outstanding_amount,
-				'days_overdue': days_overdue
-			},
+			message=_('Dear {0}, invoice {1} was due on {2} ({3} days ago). Outstanding amount: {4}.').format(
+				invoice.customer_name,
+				invoice.name,
+				frappe.format_value(invoice.due_date, {'fieldtype': 'Date'}),
+				days_overdue,
+				frappe.format_value(invoice.outstanding_amount, {'fieldtype': 'Currency'})
+			),
 			reference_doctype='Sales Invoice',
 			reference_name=invoice.name
 		)
 
 def check_low_stock_items():
 	"""Check for low stock items and send alerts"""
+	# Reorder levels are set per warehouse in the Item's "Item Reorder" child table
 	low_stock_items = frappe.db.sql("""
-		SELECT 
+		SELECT
 			item.name,
 			item.item_name,
 			bin.actual_qty,
-			item.reorder_level,
+			reorder.warehouse_reorder_level,
 			bin.warehouse
 		FROM `tabItem` item
-		JOIN `tabBin` bin ON item.name = bin.item_code
-		WHERE bin.actual_qty <= item.reorder_level
+		JOIN `tabItem Reorder` reorder ON reorder.parent = item.name
+		JOIN `tabBin` bin ON bin.item_code = item.name AND bin.warehouse = reorder.warehouse
+		WHERE bin.actual_qty <= reorder.warehouse_reorder_level
 		AND item.is_stock_item = 1
 		AND item.disabled = 0
 	""", as_dict=True)
@@ -86,28 +87,12 @@ def send_low_stock_alert(items):
 			frappe.sendmail(
 				recipients=emails,
 				subject=_('Low Stock Alert: {0} items').format(len(items)),
-				template='low_stock_alert',
-				args={'items': items}
+				message='<br>'.join(
+					_('{0} ({1}): {2} in {3}, reorder level {4}').format(
+						i.name, i.item_name, i.actual_qty, i.warehouse, i.warehouse_reorder_level
+					) for i in items
+				)
 			)
-
-def update_asset_depreciation():
-	"""Update depreciation for all assets"""
-	assets = frappe.get_all('Asset',
-		filters={
-			'docstatus': 1,
-			'status': ['!=', 'Scrapped'],
-			'depreciation_method': ['!=', '']
-		},
-		fields=['name']
-	)
-	
-	for asset in assets:
-		try:
-			asset_doc = frappe.get_doc('Asset', asset.name)
-			asset_doc.calculate_depreciation()
-			asset_doc.save()
-		except Exception as e:
-			frappe.log_error(f"Failed to update depreciation for {asset.name}: {str(e)}")
 
 def cleanup_old_logs():
 	"""Clean up old log entries"""

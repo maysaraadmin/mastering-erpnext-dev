@@ -39,7 +39,7 @@ cd mastering-erpnext-dev
 #### 2. Create a Branch
 
 ```bash
-git checkout -b fix/chapter-5-orm-example
+git checkout -b fix/chapter-6-orm-example
 ```
 
 #### 3. Make Your Changes
@@ -71,21 +71,19 @@ git checkout -b fix/chapter-5-orm-example
 # Include docstrings for functions
 # Handle errors appropriately
 
-def get_asset_with_assignments(asset_id):
+def get_asset(asset_id):
     """
-    Get asset document with its assignment records.
-    
+    Return an asset document as a dict, if the current user may read it.
+
     Args:
-        asset_id (str): ID of the asset document
-        
+        asset_id (str): Name of the Asset document
+
     Returns:
-        dict: Asset data with assignments
+        dict: Asset data
     """
-    try:
-        asset = frappe.get_doc("Asset", asset_id)
-        return asset.as_dict()
-    except frappe.DoesNotExistError:
-        frappe.throw(f"Asset {asset_id} not found")
+    asset = frappe.get_doc("Asset", asset_id)  # raises frappe.DoesNotExistError if missing
+    asset.check_permission("read")
+    return asset.as_dict()
 ```
 
 #### JavaScript Code
@@ -195,7 +193,7 @@ Contributors are recognized in:
 
 ## 📄 License
 
-By contributing, you agree that your contributions will be licensed under the same MIT License as the project.
+By contributing, you agree that your contributions will be licensed under the same licence as the project, the GNU General Public License v3 (see `LICENSE`).
 
 ---
 

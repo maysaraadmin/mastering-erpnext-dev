@@ -1,220 +1,64 @@
 # Vendor Portal
 
-REST API-based vendor portal for external system integration.
-
-## Features
-
-- RESTful API for vendor access
-- Token-based authentication
-- Purchase order retrieval and acknowledgement
-- Webhook notifications for PO events
-- Secure API key management
-- Rate limiting and access control
+A small REST API that lets a supplier's system read and acknowledge its own purchase orders, and receive a signed webhook when a new one is submitted. Requires ERPNext (v14 or v15).
 
 ## Installation
 
 ```bash
 cd ~/frappe-bench
-bench get-app vendor_portal_app /path/to/projects/vendor_portal/vendor_portal_app
+bench get-app /path/to/mastering-erpnext-dev/projects/vendor_portal
 bench --site your-site.local install-app vendor_portal_app
-bench --site your-site.local migrate
 ```
 
-## API Endpoints
+## Setup
 
-### Authentication
+1. Create a **User** for the vendor's system and generate its keys under *Settings > API Access*.
+2. Create a **Vendor** record linking that user to the **Supplier**. Optionally set a webhook URL and secret.
 
-**POST** `/api/method/vendor_portal_app.vendor_portal.api.vendor.authenticate`
+The user needs no ERPNext roles: every endpoint only returns purchase orders of the supplier linked to the calling user.
 
-Request:
-```json
-{
-  "api_key": "your-api-key",
-  "api_secret": "your-api-secret"
-}
+## Authentication
+
+Frappe's built-in token authentication:
+
+```
+Authorization: token <api_key>:<api_secret>
 ```
 
-Response:
-```json
-{
-  "success": true,
-  "token": "session-token",
-  "vendor": {
-    "name": "VENDOR-001",
-    "vendor_name": "ABC Supplies",
-    "email": "vendor@example.com"
-  }
-}
+## Endpoints
+
+All paths are under `/api/method/vendor_portal_app.vendor_portal.api.`; results arrive in the `message` key. Each endpoint is limited to 100 calls per hour per IP.
+
+| Method | Path | Parameters | Returns |
+|---|---|---|---|
+| GET | `vendor.get_purchase_orders` | `status` (optional) | Up to 100 submitted POs, newest first |
+| GET | `purchase_order.get_purchase_order_details` | `purchase_order` | Header fields and item rows |
+| POST | `purchase_order.acknowledge_purchase_order` | `purchase_order`, `acknowledgement_date`, `notes` (optional) | Adds a comment to the PO |
+
+A PO that does not exist and a PO of another supplier give the same 403 response.
+
+```bash
+curl "http://localhost:8000/api/method/vendor_portal_app.vendor_portal.api.vendor.get_purchase_orders?status=To%20Receive" \
+  -H "Authorization: token <api_key>:<api_secret>"
 ```
 
-### Get Purchase Orders
+## Webhook
 
-**GET** `/api/method/vendor_portal_app.vendor_portal.api.vendor.get_purchase_orders`
+When a Purchase Order is submitted for a supplier with an active Vendor that has a webhook URL and secret, a background job posts:
 
-Headers:
-```
-Authorization: Bearer {token}
-```
-
-Parameters:
-- `vendor`: Vendor ID (required)
-- `status`: Filter by status (optional)
-
-Response:
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "name": "PO-0001",
-      "transaction_date": "2026-03-01",
-      "schedule_date": "2026-03-15",
-      "grand_total": 50000,
-      "status": "To Receive"
-    }
-  ]
-}
-```
-
-### Get Purchase Order Details
-
-**GET** `/api/method/vendor_portal_app.vendor_portal.api.purchase_order.get_purchase_order_details`
-
-Headers:
-```
-Authorization: Bearer {token}
-```
-
-Parameters:
-- `purchase_order`: PO ID (required)
-
-Response:
-```json
-{
-  "success": true,
-  "data": {
-    "name": "PO-0001",
-    "transaction_date": "2026-03-01",
-    "schedule_date": "2026-03-15",
-    "grand_total": 50000,
-    "base_grand_total": 50000,
-    "currency": "USD",
-    "status": "To Receive",
-    "supplier": "VENDOR-001",
-    "items": [
-      {
-        "item_code": "ITEM-001",
-        "item_name": "Raw Material A",
-        "qty": 10,
-        "rate": 5000,
-        "amount": 50000
-      }
-    ],
-    "terms_and_conditions": "Payment due within 30 days",
-    "acknowledgement_date": null,
-    "acknowledgement_notes": null
-  }
-}
-```
-
-Error Response:
-```json
-{
-  "success": false,
-  "error": "Purchase Order not found or access denied",
-  "exc_type": "PermissionError"
-}
-```
-
-### Acknowledge Purchase Order
-
-**POST** `/api/method/vendor_portal_app.vendor_portal.api.purchase_order.acknowledge_purchase_order`
-
-Headers:
-```
-Authorization: Bearer {token}
-Content-Type: application/json
-```
-
-Request:
-```json
-{
-  "purchase_order": "PO-0001",
-  "acknowledgement_date": "2026-03-12",
-  "notes": "Order received and processing"
-}
-```
-
-Success Response:
-```json
-{
-  "success": true,
-  "message": "Purchase Order acknowledged successfully",
-  "data": {
-    "name": "PO-0001",
-    "acknowledgement_date": "2026-03-12",
-    "acknowledgement_notes": "Order received and processing",
-    "status": "To Receive"
-  }
-}
-```
-
-Error Response:
-```json
-{
-  "success": false,
-  "error": "Access denied: Vendor mismatch",
-  "exc_type": "PermissionError"
-}
-```
-
-## Webhooks
-
-Configure webhook URL in Vendor master to receive notifications.
-
-### Purchase Order Submitted
-
-Event: `purchase_order.submitted`
-
-Payload:
 ```json
 {
   "event": "purchase_order.submitted",
-  "purchase_order": "PO-0001",
-  "transaction_date": "2026-03-12",
-  "schedule_date": "2026-03-20",
-  "grand_total": 50000,
-  "items": [
-    {
-      "item_code": "ITEM-001",
-      "qty": 10,
-      "rate": 5000
-    }
-  ]
+  "purchase_order": "PUR-ORD-2024-00001",
+  "transaction_date": "2024-03-12",
+  "schedule_date": "2024-03-20",
+  "grand_total": 50000.0,
+  "items": [{"item_code": "ITEM-001", "qty": 10.0, "rate": 5000.0}]
 }
 ```
 
-## Security
-
-- Token-based authentication with 24-hour expiry
-- API key/secret stored securely
-- Rate limiting on API endpoints
-- Vendor-specific data access control
-- HTTPS required for production
-
-## Testing
-
-```bash
-# Test authentication
-curl -X POST http://localhost:8000/api/method/vendor_portal_app.vendor_portal.api.vendor.authenticate \
-  -H "Content-Type: application/json" \
-  -d '{"api_key":"test-key","api_secret":"test-secret"}'
-
-# Test get purchase orders
-curl -X GET "http://localhost:8000/api/method/vendor_portal_app.vendor_portal.api.vendor.get_purchase_orders?vendor=VENDOR-001" \
-  -H "Authorization: Bearer {token}"
-```
+The `X-Webhook-Signature` header is the hex HMAC-SHA256 of the raw body, keyed with the webhook secret. Verify it before trusting the payload. Failed deliveries are written to Error Log and are not retried.
 
 ## License
 
-MIT License
+MIT

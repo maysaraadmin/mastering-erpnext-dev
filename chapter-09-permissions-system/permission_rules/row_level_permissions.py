@@ -2,72 +2,63 @@
 """
 Row-Level Permission Examples
 Chapter 9: Permissions System
+
+Hooks for the "Tracked Asset" DocType of the asset_management project app.
+Register them in hooks.py:
+
+	permission_query_conditions = {
+		"Tracked Asset": "asset_management_app.permissions.get_permission_query_conditions"
+	}
+	has_permission = {
+		"Tracked Asset": "asset_management_app.permissions.has_permission"
+	}
 """
 
 import frappe
 
-def get_permission_query_conditions(user):
-	"""
-	Return SQL conditions for filtering records based on user permissions
-	Used in: permission_query_conditions hook
-	"""
-	if not user:
-		user = frappe.session.user
-	
-	# System Manager can see everything
-	if 'System Manager' in frappe.get_roles(user):
-		return ""
-	
-	# Department-based filtering
-	user_departments = frappe.get_all('User Permission',
-		filters={
-			'user': user,
-			'allow': 'Department'
-		},
-		pluck='for_value'
-	)
-	
-	if user_departments:
-		departments_str = ', '.join([f"'{d}'" for d in user_departments])
-		return f"`tabAsset`.department IN ({departments_str})"
-	
-	# If no departments, user can only see their own records
-	return f"`tabAsset`.owner = '{user}'"
+MANAGER_ROLES = {"System Manager", "Asset Manager"}
+READ_ONLY_PTYPES = ("read", "select", "print", "email", "report")
 
-def has_permission(doc, user):
+
+def _get_employee(user):
+	return frappe.db.get_value("Employee", {"user_id": user}, "name")
+
+
+def get_permission_query_conditions(user=None):
 	"""
-	Check if user has permission for specific document
-	Used in: has_permission hook
+	Return a SQL condition (without WHERE) that filters list queries.
+	Applied by frappe.get_list / List View / reports; NOT by frappe.get_all.
 	"""
-	if not user:
-		user = frappe.session.user
-	
-	# System Manager has all permissions
-	if 'System Manager' in frappe.get_roles(user):
-		return True
-	
-	# Asset Manager can access all assets
-	if 'Asset Manager' in frappe.get_roles(user):
-		return True
-	
-	# Check if user is custodian
-	if doc.custodian:
-		custodian_user = frappe.db.get_value('Employee', doc.custodian, 'user_id')
-		if custodian_user == user:
-			return True
-	
-	# Check department access
-	if doc.department:
-		has_dept_access = frappe.db.exists('User Permission', {
-			'user': user,
-			'allow': 'Department',
-			'for_value': doc.department
-		})
-		if has_dept_access:
-			return True
-	
-	# Check if user is owner
+	user = user or frappe.session.user
+
+	if MANAGER_ROLES.intersection(frappe.get_roles(user)):
+		return ""  # no restriction
+
+	# Everyone else: assets they created or hold as custodian
+	conditions = [f"`tabTracked Asset`.`owner` = {frappe.db.escape(user)}"]
+
+	employee = _get_employee(user)
+	if employee:
+		conditions.append(f"`tabTracked Asset`.`custodian` = {frappe.db.escape(employee)}")
+
+	return "(" + " or ".join(conditions) + ")"
+
+
+def has_permission(doc, ptype="read", user=None):
+	"""
+	Document-level check. A has_permission hook can only DENY:
+	return False to deny, None to defer to the role permissions.
+	"""
+	user = user or frappe.session.user
+
+	if MANAGER_ROLES.intersection(frappe.get_roles(user)):
+		return None
+
 	if doc.owner == user:
-		return True
-	
+		return None
+
+	# A custodian may look at the asset but not change, submit or delete it
+	if doc.custodian and doc.custodian == _get_employee(user):
+		return None if ptype in READ_ONLY_PTYPES else False
+
 	return False

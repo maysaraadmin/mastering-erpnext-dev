@@ -1,584 +1,238 @@
-# Frappe Commands Cheatsheet
+# Frappe / Bench Commands Cheatsheet
 
-## Bench Commands
-
-### Initialization & Setup
-
-```bash
-# Initialize a new bench
-bench init <bench-name>
-
-# Initialize with specific Frappe branch
-bench init <bench-name> --frappe-branch version-15
-
-# Initialize with specific Python version
-bench init <bench-name> --python python3.10
-
-# Create new app
-bench new-app <app-name>
-
-# Create new site
-bench new-site <site-name>
-
-# Create site with admin password
-bench new-site <site-name> --admin-password <password>
-
-# Create site with MySQL
-bench new-site <site-name> --db-type mysql
-
-# Install app on all sites
-bench install-app <app-name>
-
-# Install app on specific site
-bench --site <site-name> install-app <app-name>
-
-# Remove app
-bench remove-app <app-name>
-
-# Update app
-bench update-app <app-name>
-
-# Switch to specific branch
-bench switch-to-branch <branch> <app-name>
-```
-
-### Site Management
+Every command below was checked against the source of **bench** and **Frappe
+version-15**. Commands differ between versions, so when in doubt ask the tool itself:
 
 ```bash
-# Switch active site
-bench use <site-name>
-
-# Get all sites
-bench get-sites
-
-# Migrate all sites
-bench migrate
-
-# Migrate specific site
-bench --site <site-name> migrate
-
-# Backup all sites
-bench backup
-
-# Backup specific site
-bench --site <site-name> backup
-
-# Backup with files
-bench --site <site-name> backup --with-files
-
-# Restore site
-bench --site <site-name> restore <backup-file>
-
-# Reinstall site
-bench --site <site-name> reinstall
-
-# Drop site
-bench drop-site <site-name>
-
-# Drop site with force
-bench drop-site <site-name> --force
+bench --help                      # bench commands
+bench --site mysite --help        # framework commands
+bench <command> --help            # options of one command
 ```
 
-### Development Commands
+Two kinds of commands share the `bench` executable:
+
+- **Bench commands** manage the bench directory (apps, processes, configuration files). Run them from the bench folder; they take no site.
+- **Framework commands** act on a site. Pass `--site <name>` (or `--site all`), or set a default with `bench use <name>`.
+
+`mysite` and `myapp` are placeholders.
+
+## Bench and Apps
 
 ```bash
-# Start development server
-bench start
-
-# Restart services
-bench restart
-
-# Stop services
-bench stop
-
-# Check system health
-bench doctor
-
-# Watch for file changes
-bench --site <site-name> watch
-
-# Build assets
-bench build
-
-# Build assets for production
-bench build --production
-
-# Clear cache
-bench clear-cache
-
-# Clear site cache
-bench --site <site-name> clear-cache
-
-# Clear all caches
-bench clear-all-cache
-
-# Execute Python console
-bench console
-
-# Execute site-specific console
-bench --site <site-name> console
-
-# Execute shell command
-bench --site <site-name> execute <command>
-
-# Run server script
-bench --site <site-name> run-script <script-file>
-
-# Run tests
-bench --site <site-name> test
-
-# Run specific test
-bench --site <site-name> test <test-name>
-
-# Run tests with coverage
-bench --site <site-name> test --coverage
+bench init frappe-bench --frappe-branch version-15   # create a bench
+bench new-app myapp                                   # scaffold a new app
+bench get-app erpnext --branch version-15             # fetch an app by name
+bench get-app https://github.com/org/myapp --branch main   # ... or by git URL
+bench remove-app myapp                                # remove an app from the bench
+bench exclude-app myapp                               # skip this app in `bench update`
+bench include-app myapp                               # undo exclude-app
+bench switch-to-branch version-15 frappe erpnext      # switch apps to a branch
+bench pip install <package>                           # pip inside the bench virtualenv
+bench version                                         # versions of installed apps
+bench src                                             # print the bench repository path
 ```
 
-### Configuration
+## Sites
 
 ```bash
-# Get configuration
-bench config
-
-# Set configuration
-bench config <key> <value>
-
-# Set multiple configurations
-bench config --set <key>=<value>
-
-# Get site configuration
-bench --site <site-name> get-config
-
-# Set site configuration
-bench --site <site-name> set-config <key> <value>
-
-# Enable developer mode
-bench --site <site-name> set-config developer_mode 1
-
-# Disable developer mode
-bench --site <site-name> set-config developer_mode 0
-
-# Enable maintenance mode
-bench --site <site-name> set-config maintenance_mode 1
-
-# Disable maintenance mode
-bench --site <site-name> set-config maintenance_mode 0
+bench new-site mysite                                 # prompts for DB root and Administrator passwords
+bench new-site mysite --db-type postgres              # PostgreSQL instead of MariaDB
+bench new-site mysite --install-app erpnext           # install an app while creating
+bench use mysite                                      # set the default site
+bench --site mysite install-app myapp
+bench --site mysite uninstall-app myapp               # add --dry-run to preview
+bench --site mysite list-apps
+bench --site mysite reinstall                         # wipe and reinstall: deletes all data
+bench drop-site mysite                                # delete the site (archives it by default)
+bench --site mysite add-to-hosts                      # add the site to /etc/hosts (development)
+bench --site mysite browse --user Administrator       # open the site, logged in (developer mode)
 ```
 
-### Updates & Maintenance
+## Running in Development
 
 ```bash
-# Update all apps
-bench update
-
-# Update specific app
-bench update-app <app-name>
-
-# Update with patches
-bench update --patch
-
-# Update with restart
-bench update --restart
-
-# Update with build
-bench update --build
-
-# Migrate after update
-bench update --migrate
-
-# Update requirements
-bench setup requirements
-
-# Update pip packages
-bench setup pip
-
-# Update node packages
-bench setup node
-
-# Rebuild search index
-bench --site <site-name> rebuild-search
-
-# Rebuild permissions
-bench --site <site-name> rebuild-permissions
-
-# Reset permissions
-bench --site <site-name> reset-permissions
+bench start                                           # all development processes (Procfile)
+bench --site mysite serve --port 8001                 # web server only
+bench watch                                           # rebuild assets on change
+bench build                                           # build assets for all apps
+bench build --app myapp                               # build one app
+bench --site mysite console                           # IPython shell with frappe connected
+bench --site mysite console --autoreload              # ... reloading changed modules
+bench --site mysite mariadb                           # database shell for the site
+bench --site mysite execute myapp.utils.my_function   # call a function by dotted path
+bench --site mysite execute myapp.utils.my_function --kwargs "{'days': 7}"
 ```
 
-## Database Commands
+`execute` takes a Python dotted path, not SQL. For SQL use `bench --site mysite mariadb`.
 
-### Database Operations
+## Migrations, Patches and Schema
 
 ```bash
-# Connect to database
-bench --site <site-name> mariadb
-
-# Connect to MariaDB with credentials
-bench --site <site-name> mariadb --host <host> --port <port>
-
-# Execute SQL query
-bench --site <site-name> execute "SELECT * FROM tabUser"
-
-# Execute SQL file
-bench --site <site-name> execute-file <sql-file>
-
-# Export database
-bench --site <site-name> export-db
-
-# Import database
-bench --site <site-name> import-db <sql-file>
-
-# Create database backup
-bench --site <site-name> db-backup
-
-# Restore database backup
-bench --site <site-name> db-restore <backup-file>
+bench --site mysite migrate                           # sync schema, run patches, sync fixtures
+bench --site all migrate                              # every site in the bench
+bench --site mysite run-patch myapp.patches.v1_0.fix_something   # run one patch
+bench --site mysite reload-doctype "Sales Order"      # reload a DocType from its JSON
+bench --site mysite reload-doc selling doctype sales_order       # module, type, name
+bench --site mysite export-fixtures --app myapp       # write fixtures declared in hooks.py
+bench --site mysite trim-tables --dry-run             # list columns with no field (then run without --dry-run)
+bench --site mysite add-database-index --doctype "Sales Order" --column customer
+bench --site mysite describe-database-table --doctype "Sales Order"
 ```
 
-## App Development Commands
-
-### App Management
+## Cache and Search
 
 ```bash
-# Get app
-bench get-app <app-url>
-
-# Get app with branch
-bench get-app <app-url> --branch <branch-name>
-
-# Get app from local directory
-bench get-app <local-path>
-
-# Create new app
-bench new-app <app-name>
-
-# Create app with standard structure
-bench new-app <app-name> --standard
-
-# Create app with specific module
-bench new-app <app-name> --module <module-name>
-
-# Install app
-bench install-app <app-name>
-
-# Uninstall app
-bench uninstall-app <app-name>
-
-# Remove app
-bench remove-app <app-name>
-
-# Update app
-bench update-app <app-name>
-
-# Switch app branch
-bench switch-to-branch <branch> <app-name>
-
-# Get app status
-bench --site <site-name> app-status <app-name>
+bench --site mysite clear-cache                       # Redis cache for the site
+bench --site mysite clear-website-cache               # cached website pages
+bench --site mysite rebuild-global-search             # rebuild the awesomebar search index
 ```
 
-### DocType Management
+## Configuration
 
 ```bash
-# Create new DocType
-bench --site <site-name> create-doctype <doctype-name>
-
-# Create DocType in module
-bench --site <site-name> create-doctype <doctype-name> --module <module-name>
-
-# Create custom DocType
-bench --site <site-name> create-custom-doctype <doctype-name>
-
-# Export DocType
-bench --site <site-name> export-doc <doctype-name>
-
-# Import DocType
-bench --site <site-name> import-doc <json-file>
-
-# Delete DocType
-bench --site <site-name> delete-doctype <doctype-name>
-
-# Reset DocType
-bench --site <site-name> reset-doctype <doctype-name>
+bench --site mysite set-config key value              # site_config.json
+bench set-config -g key value                         # common_site_config.json (all sites)
+bench --site mysite set-config -p developer_mode 1    # -p parses the value (number, list, dict)
+bench --site mysite show-config                       # effective configuration
+bench --site mysite set-maintenance-mode on           # or: off
+bench config dns_multitenant on                       # serve sites by hostname
+bench config http_timeout 120                         # request timeout in seconds
 ```
 
-## Utility Commands
-
-### File Operations
+## Users and Passwords
 
 ```bash
-# Copy files from app to site
-bench --site <site-name> copy-app-files <app-name>
-
-# Migrate files
-bench --site <site-name> migrate-files
-
-# Restore files
-bench --site <site-name> restore-files
-
-# Sync files
-bench --site <site-name> sync-files
-
-# Check file integrity
-bench --site <site-name> check-files
+bench --site mysite add-user user@example.com --first-name Ada --add-role "Sales User"
+bench --site mysite add-system-manager admin@example.com
+bench --site mysite set-password user@example.com 'new-password'
+bench --site mysite set-admin-password 'new-password'
+bench --site mysite disable-user user@example.com
+bench --site mysite destroy-all-sessions              # log everyone out
+bench --site mysite reset-perms                       # reset DocType permissions to their defaults
 ```
 
-### User Management
+Passwords given on the command line end up in shell history. Prefer setting them in the UI.
+
+## Backup and Restore
 
 ```bash
-# Create user
-bench --site <site-name> create-user <email> --first-name <name> --password <password>
-
-# Add user to role
-bench --site <site-name> add-user-to-role <email> <role>
-
-# Remove user from role
-bench --site <site-name> remove-user-from-role <email> <role>
-
-# Reset user password
-bench --site <site-name> reset-password <email> <new-password>
-
-# Enable user
-bench --site <site-name> enable-user <email>
-
-# Disable user
-bench --site <site-name> disable-user <email>
-
-# Get user list
-bench --site <site-name> get-user-list
+bench --site mysite backup                            # database only
+bench --site mysite backup --with-files               # + public and private files
+bench --site mysite backup --with-files --compress
+bench --site all backup                               # every site
+bench backup-all-sites                                # same, as a bench command
+bench --site mysite restore /path/to/database.sql.gz
+bench --site mysite restore /path/to/database.sql.gz \
+    --with-public-files /path/to/files.tar \
+    --with-private-files /path/to/private-files.tar
+bench --site mysite partial-restore /path/to/partial.sql.gz
 ```
 
-### Language & Localization
+Backups are written to `sites/mysite/private/backups/`.
+
+## Tests
 
 ```bash
-# Install language
-bench --site <site-name> install-language <language-code>
-
-# Uninstall language
-bench --site <site-name> uninstall-language <language-code>
-
-# Update language
-bench --site <site-name> update-language <language-code>
-
-# Get translation files
-bench --site <site-name> get-translation-files <language-code>
-
-# Build translation files
-bench --site <site-name> build-translation-files <language-code>
-
-# Import translations
-bench --site <site-name> import-translations <csv-file>
-
-# Export translations
-bench --site <site-name> export-translations <language-code>
+bench --site mysite set-config allow_tests true       # required once per test site
+bench --site mysite run-tests --app myapp
+bench --site mysite run-tests --doctype "Asset"
+bench --site mysite run-tests --module myapp.tests.test_api
+bench --site mysite run-tests --module myapp.tests.test_api --test test_create
+bench --site mysite run-tests --app myapp --failfast
+bench --site mysite run-tests --app myapp --coverage
 ```
 
-## Performance Commands
+Never run tests on a production site: they create and delete data.
 
-### Performance Optimization
+## Background Jobs and Scheduler
 
 ```bash
-# Optimize database
-bench --site <site-name> optimize-db
-
-# Analyze tables
-bench --site <site-name> analyze-tables
-
-# Repair database
-bench --site <site-name> repair-db
-
-# Clear cache
-bench clear-cache
-
-# Clear Redis cache
-bench --site <site-name> clear-redis-cache
-
-# Rebuild search index
-bench --site <site-name> rebuild-search
-
-# Update schema
-bench --site <site-name> update-schema
-
-# Check database integrity
-bench --site <site-name> check-integrity
+bench doctor                                          # scheduler status and workers online
+bench --site mysite show-pending-jobs
+bench purge-jobs --site mysite                        # delete queued jobs: use with care
+bench --site mysite enable-scheduler
+bench --site mysite disable-scheduler
+bench --site mysite scheduler pause                   # or: resume, enable, disable
+bench --site mysite trigger-scheduler-event daily     # run an event's jobs now
+bench worker --queue short                            # run a worker in the foreground
+bench schedule                                        # run the scheduler in the foreground
 ```
 
-## Monitoring & Debugging
-
-### Logging & Debugging
+## Data
 
 ```bash
-# Show logs
-bench logs
-
-# Show specific log
-bench logs --log <log-name>
-
-# Show logs with tail
-bench logs --tail
-
-# Show logs for specific site
-bench --site <site-name> logs
-
-# Enable debug mode
-bench --site <site-name> set-config debug 1
-
-# Disable debug mode
-bench --site <site-name> set-config debug 0
-
-# Show worker status
-bench show-worker-status
-
-# Restart workers
-bench restart-workers
-
-# Kill workers
-bench kill-workers
-
-# Show process list
-bench --site <site-name> process-list
+bench --site mysite export-doc "Print Format" "My Format"       # one document to the app's files
+bench --site mysite export-json "Customer Group" groups.json    # all records of a DocType
+bench --site mysite export-csv "Customer Group" groups.csv      # Data Import template with data
+bench --site mysite import-doc /path/to/doc-or-folder
+bench --site mysite data-import --file customers.csv --doctype Customer --type Insert
+bench --site mysite bulk-rename Item renames.csv                # CSV of old name, new name
 ```
 
-## Deployment Commands
-
-### Production Setup
+## Translations
 
 ```bash
-# Setup production
-bench setup production
-
-# Setup production with user
-bench setup production --user <username>
-
-# Setup supervisor
-bench setup supervisor
-
-# Setup nginx
-bench setup nginx
-
-# Setup SSL
-bench setup ssl <site-name>
-
-# Setup backup
-bench setup backup
-
-# Setup auto-update
-bench setup auto-update
-
-# Setup cron jobs
-bench setup cron
-
-# Remove cron jobs
-bench remove-cron
+bench --site mysite get-untranslated de untranslated.txt --app myapp
+bench --site mysite update-translations de untranslated.txt translated.txt --app myapp
+bench --site mysite import-translations de /path/to/de.csv
+bench generate-pot-file --app myapp                   # v15: gettext (PO/MO) workflow
+bench create-po-file de --app myapp
+bench compile-po-to-mo --app myapp
 ```
 
-## Advanced Commands
-
-### Advanced Operations
+## Diagnostics
 
 ```bash
-# Execute custom script
-bench --site <site-name> execute <python-code>
-
-# Run server script
-bench --site <site-name> run-server-script <script>
-
-# Execute API method
-bench --site <site-name> execute-api <method>
-
-# Generate API key
-bench --site <site-name> generate-api-key <user>
-
-# Revoke API key
-bench --site <site-name> revoke-api-key <api-key>
-
-# Get API secrets
-bench --site <site-name> get-api-secrets <user>
-
-# Set API secrets
-bench --site <site-name> set-api-secrets <user> <secrets>
-
-# Export fixtures
-bench --site <site-name> export-fixtures
-
-# Import fixtures
-bench --site <site-name> import-fixtures <fixture-file>
-
-# Create patch
-bench create-patch <patch-name>
-
-# Apply patch
-bench --site <site-name> apply-patch <patch-name>
-
-# Update patches
-bench update-patches
+bench --site mysite start-recording                   # start the Recorder
+bench --site mysite stop-recording
+bench --site mysite ngrok --bind-tls                  # public tunnel to a development site
 ```
 
-## Quick Reference
+Logs are plain files in `frappe-bench/logs/`; read them with `tail -f logs/web.error.log`.
 
-### Common Workflows
+## Production
 
 ```bash
-# New app development workflow
-bench new-app my_app
-bench new-app my_app --standard
-bench --site dev.local install-app my_app
-bench --site dev.local create-doctype MyDocType --module my_app
-
-# Site setup workflow
-bench new-site mysite.local
-bench use mysite.local
-bench --site mysite.local install-app erpnext
-bench --site mysite.local set-config developer_mode 1
-bench start
-
-# Update workflow
-bench update
-bench migrate
-bench build
-bench restart
-
-# Backup workflow
-bench --site mysite.local backup --with-files
-bench --site mysite.local restore backup-file.sql
+sudo bench setup production <bench-user>              # supervisor + nginx, linked and reloaded
+bench setup supervisor                                # regenerate config/supervisor.conf
+bench setup nginx                                     # regenerate config/nginx.conf
+bench setup redis                                     # regenerate the Redis configs
+sudo bench setup lets-encrypt mysite                  # TLS certificate (needs dns_multitenant)
+bench setup add-domain example.com --site mysite      # extra domain for a site
+bench setup backups                                   # cron: back up all sites every 6 hours
+bench setup requirements                              # reinstall Python and Node dependencies
+bench restart                                         # restart supervisor/systemd processes
+bench disable-production                              # remove the production configuration
 ```
 
-### Troubleshooting
+## Updating
 
 ```bash
-# Check system health
-bench doctor
-
-# Check worker status
-bench show-worker-status
-
-# Clear all caches
-bench clear-all-cache
-
-# Restart services
-bench restart
-
-# Check logs
-bench logs --tail
-
-# Rebuild permissions
-bench --site mysite.local rebuild-permissions
-
-# Reset database
-bench --site mysite.local reinstall
+bench update                                          # backup, pull, requirements, migrate, build, restart
+bench update --pull                                   # only pull
+bench update --requirements                           # only dependencies
+bench update --patch                                  # only migrate all sites
+bench update --build                                  # only build assets
+bench update --apps myapp                             # limit the pull to named apps
+bench update --no-backup                              # skip the backup (not on production)
+bench update --reset                                  # git reset --hard to upstream: discards local commits
 ```
 
----
+## Things That Are Not Commands
 
-## Tips & Tricks
+These appear in tutorials but do not exist:
 
-1. **Always use `bench doctor`** when troubleshooting issues
-2. **Clear cache** before reporting bugs
-3. **Use developer mode** during development
-4. **Backup regularly** before major changes
-5. **Check logs** for error details
-6. **Use specific site commands** when working with multiple sites
-7. **Update requirements** after pulling changes
-8. **Build assets** after CSS/JS changes
-9. **Test in development** before production deployment
-10. **Monitor worker processes** for performance issues
+| Not a command | Use instead |
+|---------------|-------------|
+| `bench stop` | Ctrl+C in the `bench start` terminal; `sudo supervisorctl stop all` in production |
+| `bench --site x test` | `bench --site x run-tests` |
+| `bench create-user` / `reset-password` | `add-user` / `set-password` |
+| `bench get-config` | `show-config` |
+| `bench setup ssl` | `setup lets-encrypt` |
+| `bench setup backup` | `setup backups` |
+| `bench apply-patch` | `run-patch` |
+| `bench rebuild-search` | `rebuild-global-search` |
+| `bench reset-permissions` | `reset-perms` |
+| `bench logs` | read the files in `logs/` |
+| `bench create-doctype` / `delete-doctype` | create DocTypes in the desk (developer mode); delete them there too |
+| `bench export-db` / `import-db` | `backup` / `restore` |

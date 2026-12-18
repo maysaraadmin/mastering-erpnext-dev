@@ -23,7 +23,7 @@ Problems: multiple HTTP requests, manual load ordering, hard dependency manageme
 
 ## Why Frappe Uses esbuild
 
-Frappe uses **esbuild** — a JavaScript bundler written in Go. It's 10-100x faster than Webpack.
+Frappe v14 and v15 use **esbuild** — a JavaScript bundler written in Go. It's 10-100x faster than Webpack. (v13 and earlier listed files in a `build.json`; everything in this chapter is the v14+ system.)
 
 Frappe also uses its own PostCSS plugin (`@frappe/esbuild-plugin-postcss2`) for CSS processing. PostCSS automatically adds browser prefixes, minifies CSS, and handles modern CSS features.
 
@@ -72,66 +72,58 @@ At runtime, Frappe looks up `assets.json` to resolve the actual file path.
 
 ## Step-by-Step: Creating a Bundle
 
-### 1. Create the bundle entry point
+### 1. Create your source files
 
-```javascript
-// your_app/public/js/your_app.bundle.js
-// This is a "shopping list" — not actual code
-
-import "./form_guard";
-import "./utils/helpers";
-import "./utils/validation";
-import "./controllers/user_controller";
-```
-
-### 2. Create your source files
-
-```javascript
-// your_app/public/js/form_guard.js
-(function() {
-    function attachUnloadGuard(frm) {
-        window.onbeforeunload = function(e) {
-            if (frm && frm.is_dirty && frm.is_dirty()) {
-                e.preventDefault();
-                e.returnValue = "";
-                return "";
-            }
-        };
-    }
-
-    function clearUnloadGuard() {
-        window.onbeforeunload = null;
-    }
-
-    frappe.ui.form.on('*', {
-        onload(frm) { clearUnloadGuard(); },
-        refresh(frm) { attachUnloadGuard(frm); },
-        after_save(frm) { clearUnloadGuard(); }
-    });
-})();
-```
+Source files are ordinary ES modules. Export what other files need:
 
 ```javascript
 // your_app/public/js/utils/helpers.js
-export function formatCurrency(amount, currency = 'USD') {
-    return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: currency
+export function formatCurrency(amount, currency = "USD") {
+    return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency,
     }).format(amount);
 }
 
 export function debounce(func, wait) {
     let timeout;
-    return function executedFunction(...args) {
-        const later = () => {
-            clearTimeout(timeout);
-            func(...args);
-        };
+    return function (...args) {
         clearTimeout(timeout);
-        timeout = setTimeout(later, wait);
+        timeout = setTimeout(() => func(...args), wait);
     };
 }
 ```
+
+A file can also just run code when it is loaded. Frappe triggers a `form-refresh` event on `document` every time any form refreshes, which is the supported way to react to all forms (there is no `frappe.ui.form.on("*", ...)` wildcard):
+
+```javascript
+// your_app/public/js/form_tweaks.js
+$(document).on("form-refresh", (e, frm) => {
+    if (frm.doc.docstatus === 2) {
+        frm.dashboard.set_headline_alert(__("This document is cancelled"), "red");
+    }
+});
+```
+
+### 2. Create the bundle entry point
+
+```javascript
+// your_app/public/js/your_app.bundle.js
+// The entry point: it lists what goes into the bundle.
+
+// Side-effect import: the file's code runs, nothing is imported by name
+import "./form_tweaks";
+
+// Named import: needed if you want to use the exports
+import { formatCurrency, debounce } from "./utils/helpers";
+
+// A bundle has its own scope. To make helpers callable from DocType scripts
+// and other bundles, attach them to a namespace on window.
+frappe.provide("your_app.utils");
+Object.assign(your_app.utils, { formatCurrency, debounce });
+```
+
+`import "./utils/helpers"` on its own would bundle the file but leave `formatCurrency` and `debounce` unreachable from outside — exports only exist for files that import them by name.
 
 ### 3. Register in hooks.py
 
@@ -146,41 +138,63 @@ app_include_js = [
 
 ```bash
 bench build --app your_app
-bench clear-cache
+bench --site yoursite clear-cache
 ```
+
+Any file under `public/` named `*.bundle.js`, `*.bundle.css` or `*.bundle.scss` is built; `hooks.py` only decides which bundles are loaded on every page.
 
 ---
 
-## Development vs Production Mode
+## Development vs Production
 
-### Development mode
-- HTML shows bundle path: `<script src="/assets/your_app/js/your_app.bundle.ABC123.js">`
-- But Frappe **serves source files directly** — no rebuild needed
-- Edit a `.js` file → save → refresh browser → changes appear instantly
+Bundles are **always** built by esbuild — Frappe never serves the files under `public/js/` in place of a bundle. What differs is who triggers the build.
 
-### Production mode
-- Frappe serves the **actual bundled, minified file**
-- Edit a `.js` file → must run `bench build` to update the bundle
-- Changes won't appear until rebuild
+### Development
 
-> **Key insight**: Edit your actual code in `.js` files — changes appear immediately in dev mode. Only edit `.bundle.js` files when adding/removing imports, which requires `bench build`.
+`bench start` runs `bench watch` (the `watch:` line of the Procfile). It keeps esbuild running and rebuilds a bundle whenever one of its source files is saved.
+
+- Edit a `.js` file → save → wait for the rebuild line in the terminal → refresh the browser
+- If you run the web server without `bench watch`, your changes do not appear until you run `bench build`
+
+### Production
+
+There is no watcher. After deploying new code:
+
+```bash
+bench build --app your_app --production   # minified
+bench restart
+```
+
+Until you build, browsers keep getting the old bundle.
+
+> **The one exception** is the form script that lives next to a DocType (`doctype/sales_order/sales_order.js`) and files registered through `doctype_js`. These are not bundles; Frappe sends them with the form's metadata, so `bench --site yoursite clear-cache` and a reload is enough.
 
 ---
 
 ## Advanced Patterns
 
-### Multiple bundles for different features
+### Multiple bundles
 
 ```python
 # hooks.py
 app_include_js = [
     "core.bundle.js",      # Core functionality — changes rarely
     "ui.bundle.js",        # UI components
-    "reports.bundle.js",   # Reporting features
 ]
 ```
 
-Benefits: better caching (core bundle rarely changes), parallel loading.
+Every bundle listed in `app_include_js` is loaded on **every** desk page. Splitting gives better browser caching (an unchanged bundle keeps its hash), but it does not reduce what is downloaded.
+
+### Loading a bundle on demand
+
+To keep heavy code off pages that do not need it, leave the bundle out of `hooks.py` and load it when it is first needed:
+
+```javascript
+// your_app/public/js/reports.bundle.js is built but not in app_include_js
+frappe.require("reports.bundle.js", () => {
+    your_app.reports.show_chart(frm);
+});
+```
 
 ### CSS bundling
 
@@ -201,24 +215,37 @@ app_include_css = [
 ### HTML template import
 
 ```javascript
-// In your bundle.js
-import "./templates/notification.html";
+// your_app.bundle.js
+import "./templates/item_card.html";
+```
 
-// esbuild converts this to:
-// frappe.templates["notification"] = '<div class="notification">...</div>';
+```html
+<!-- your_app/public/js/templates/item_card.html -->
+<div class="item-card">
+    <h4>{{ item_name }}</h4>
+    <p>{{ description }}</p>
+</div>
+```
+
+The build registers the file as `frappe.templates["item_card"]`. Render it with:
+
+```javascript
+const html = frappe.render_template("item_card", { item_name: "Widget", description: "A widget" });
+$(container).html(html);
+```
+
+### npm packages
+
+```bash
+cd apps/your_app
+yarn add date-fns
 ```
 
 ```javascript
-// Usage in JavaScript
-const html = frappe.templates["notification"].replace('{message}', 'Hello World');
-```
+// any file that is part of a bundle
+import { format } from "date-fns";
 
-### Cross-app dependencies
-
-```javascript
-// Import from another app
-import "frappe/public/js/frappe/form/controls/autocomplete.js";
-import "erpnext/public/js/controllers/stock_controller.js";
+const formatted = format(new Date(), "yyyy-MM-dd");
 ```
 
 ---
@@ -265,225 +292,35 @@ A configuration file that lists references to other files. `assets.json` is Frap
 No. Manifest = index pointing to files (`assets.json`). Bundle = the actual compiled code.
 
 **Q: How do I debug bundled code?**
-Frappe generates source maps automatically. Open browser dev tools and you'll see your original source files, not the bundled version.
+Frappe generates source maps. Open browser dev tools and you'll see your original source files, not the bundled version.
 
-
----
-
-## Addendum: Source Article Insights
-
-### What is Asset Bundling in Frappe?
-
-Frappe uses **esbuild** to bundle JavaScript and CSS files. Bundling combines multiple source files into a single optimized output file, reducing HTTP requests and enabling modern JavaScript features like ES6 `import`/`export`.
-
-**The problem bundling solves:**
-
-```html
-<!-- Old way: 6 separate HTTP requests, manual ordering required -->
-<script src="jquery.js"></script>
-<script src="bootstrap.js"></script>
-<script src="utils.js"></script>
-<script src="controllers.js"></script>
-<script src="models.js"></script>
-<script src="app.js"></script>
-
-<!-- With bundling: 1 request, automatic dependency resolution -->
-<script src="/assets/myapp/js/myapp.bundle.ABC123.js"></script>
-```
+**Q: My change does not show up. What do I check?**
+In order: is `bench watch` running (development) or did you run `bench build` (production)? Did the build print an error? Then `bench --site yoursite clear-cache`, and hard-refresh the browser. To rebuild from scratch: `bench build --app your_app --force`.
 
 ---
 
-### The .bundle.js Entry Point Pattern
+## Exercises
 
-A `.bundle.js` file is **not** the final output — it's an **entry point** (a list of imports) that tells esbuild what to include. Think of it as a shopping list.
+**Exercise 23.1 — Your first bundle.**
+Starting state: an app with two plain script files in `public/js/` listed individually in `app_include_js` by `/assets/...` path.
+Acceptance criteria:
+- `hooks.py` lists a single `*.bundle.js` name and the page loads one hashed file from `/assets/your_app/dist/js/`.
+- A function defined in one source file is called successfully from a DocType form script.
+- With `bench watch` running, editing a source file and refreshing shows the change without running `bench build`.
 
-```javascript
-// your_app/public/js/your_app.bundle.js
-// This file is the entry point — it just imports other files
+**Exercise 23.2 — Load on demand.**
+Starting state: a bundle of about 200 KB (include any charting library from npm) listed in `app_include_js`.
+Acceptance criteria:
+- The network tab shows the bundle is no longer requested when opening the desk home page.
+- It is requested the first time a specific button is clicked, and the feature works.
+- Clicking the button a second time does not download it again.
 
-import "./form_guard";
-import "./utils/helpers";
-import "./utils/validation";
-import "./controllers/asset_controller";
-import "./controllers/purchase_controller";
-
-// Import from node_modules
-import "moment";
-
-// Import HTML templates (converted to frappe.templates["name"])
-import "./templates/notification.html";
-```
-
-```javascript
-// your_app/public/js/utils/helpers.js — your actual code
-export function formatCurrency(amount, currency = "USD") {
-    return new Intl.NumberFormat("en-US", {
-        style: "currency",
-        currency
-    }).format(amount);
-}
-
-export function debounce(func, wait) {
-    let timeout;
-    return function(...args) {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => func(...args), wait);
-    };
-}
-```
-
-**Register the bundle in hooks.py:**
-
-```python
-# hooks.py
-app_include_js = ["your_app.bundle.js"]
-app_include_css = ["your_app.bundle.css"]
-```
-
-**Build the assets:**
-
-```bash
-bench build --app your_app
-bench clear-cache
-```
+**Exercise 23.3 — Explain a stale asset.**
+Starting state: a production-mode bench where a deployed JavaScript fix is not visible to users.
+Acceptance criteria:
+- You can state, from `sites/assets/assets.json` and the browser's network tab, which file is being served and why.
+- After your fix, the page requests a file with a different hash and the change is visible.
 
 ---
 
-### How the Build Pipeline Works
-
-```
-your_app.bundle.js (entry point)
-    ↓ esbuild reads and follows all imports
-    ↓ Combines all imported files
-    ↓ Creates your_app.bundle.ABC123.js (hash in filename)
-    ↓ Updates assets.json: {"your_app.bundle.js": "/assets/your_app/js/your_app.bundle.ABC123.js"}
-    ↓ At runtime, Frappe reads assets.json to find the real file path
-    ↓ Injects <script src="/assets/your_app/js/your_app.bundle.ABC123.js"> into HTML
-```
-
-**The `assets.json` manifest file** maps logical bundle names to their hashed output paths. This ensures browsers always load the latest version after a build.
-
-```json
-{
-  "your_app.bundle.js": "/assets/your_app/dist/js/your_app.bundle.ABC123.js",
-  "your_app.bundle.css": "/assets/your_app/dist/css/your_app.bundle.DEF456.css"
-}
-```
-
----
-
-### Development vs Production Mode
-
-**Development mode:** Frappe serves your original source `.js` files directly. Edit a `.js` file, refresh the browser — changes appear immediately. No rebuild needed.
-
-**Production mode:** Frappe serves the actual bundled (minified) file. You must run `bench build` after any change for it to take effect.
-
-```
-Edit utils/helpers.js
-    ↓
-Development: Browser gets updated source file immediately ✓
-Production:  Browser still gets old bundle — run bench build first ✗
-```
-
-**Rule of thumb:**
-- Edit `.js` source files → just refresh (dev mode)
-- Edit `.bundle.js` entry point (add/remove imports) → must `bench build`
-
----
-
-### Multiple Bundles and Code Splitting
-
-```python
-# hooks.py — split into logical bundles
-app_include_js = [
-    "core.bundle.js",      # Core functionality (changes rarely)
-    "ui.bundle.js",        # UI components
-    "reports.bundle.js"    # Reporting features
-]
-```
-
-**Benefits:** Better browser caching (core bundle cached longer), parallel loading, smaller individual files.
-
----
-
-### CSS Bundling
-
-```scss
-/* your_app/public/css/your_app.bundle.scss */
-@import "./variables";
-@import "./forms";
-@import "./listview";
-@import "./print";
-```
-
-```python
-# hooks.py
-app_include_css = ["your_app.bundle.css"]
-```
-
-Frappe uses PostCSS to process CSS — it automatically adds browser vendor prefixes, minifies in production, and supports modern CSS features.
-
----
-
-### Using npm Packages in Bundles
-
-```bash
-# Install a package in your app directory
-cd apps/your_app
-yarn add lodash-es date-fns
-```
-
-```javascript
-// your_app.bundle.js
-import { debounce, groupBy } from "lodash-es";
-import { format, addDays } from "date-fns";
-
-// Use in your code
-const debouncedSearch = debounce(search, 300);
-const formatted = format(new Date(), "yyyy-MM-dd");
-```
-
----
-
-### HTML Template Imports
-
-```javascript
-// your_app.bundle.js
-import "./templates/item_card.html";
-```
-
-```html
-<!-- your_app/public/js/templates/item_card.html -->
-<div class="item-card">
-    <h4>{{ item_name }}</h4>
-    <p>{{ description }}</p>
-</div>
-```
-
-esbuild converts this to:
-
-```javascript
-frappe.templates["item_card"] = '<div class="item-card">...';
-```
-
-Usage in JavaScript:
-
-```javascript
-let html = frappe.render_template("item_card", { item_name: "Widget", description: "A widget" });
-$(container).html(html);
-```
-
----
-
-### Debugging Bundled Code
-
-Frappe generates **source maps** automatically in development. In browser DevTools, you'll see your original source files (not the bundle), making debugging straightforward.
-
-```bash
-# Force a clean rebuild
-bench build --app your_app --force
-bench clear-cache
-
-# Build all apps
-bench build
-```
+**Next Chapter**: Monkey Patching — changing core behaviour when no hook exists.

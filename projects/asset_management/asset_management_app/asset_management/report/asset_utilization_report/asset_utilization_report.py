@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Asset Utilization Report
-Chapter 11: Analyze asset usage patterns
+Analyze asset usage patterns
 """
 
 import frappe
@@ -20,9 +20,9 @@ def get_columns():
 	return [
 		{
 			"fieldname": "asset",
-			"label": _("Asset"),
+			"label": _("Tracked Asset"),
 			"fieldtype": "Link",
-			"options": "Asset",
+			"options": "Tracked Asset",
 			"width": 150
 		},
 		{
@@ -35,7 +35,7 @@ def get_columns():
 			"fieldname": "asset_category",
 			"label": _("Category"),
 			"fieldtype": "Link",
-			"options": "Asset Category",
+			"options": "Tracked Asset Category",
 			"width": 120
 		},
 		{
@@ -76,15 +76,8 @@ def get_data(filters):
 	to_date = filters.get('to_date')
 	asset_category = filters.get('asset_category')
 	
-	# Build conditions
-	conditions = []
-	if asset_category:
-		conditions.append(f"a.asset_category = '{asset_category}'")
-	
-	where_clause = " AND " + " AND ".join(conditions) if conditions else ""
-	
 	# Get assets with assignment data
-	data = frappe.db.sql(f"""
+	data = frappe.db.sql("""
 		SELECT 
 			a.name as asset,
 			a.asset_name,
@@ -93,21 +86,22 @@ def get_data(filters):
 			a.current_value,
 			COUNT(DISTINCT aa.name) as assignment_count,
 			SUM(DATEDIFF(
-				LEAST(aa.to_date, %(to_date)s),
+				LEAST(COALESCE(aa.to_date, %(to_date)s), %(to_date)s),
 				GREATEST(aa.from_date, %(from_date)s)
 			) + 1) as assigned_days
-		FROM `tabAsset` a
+		FROM `tabTracked Asset` a
 		LEFT JOIN `tabAsset Assignment` aa ON aa.asset = a.name
 			AND aa.from_date <= %(to_date)s
-			AND aa.to_date >= %(from_date)s
+			AND COALESCE(aa.to_date, %(to_date)s) >= %(from_date)s
 			AND aa.docstatus = 1
 		WHERE a.docstatus < 2
-		{where_clause}
+		AND (%(asset_category)s IS NULL OR a.asset_category = %(asset_category)s)
 		GROUP BY a.name
 		ORDER BY a.asset_category, a.asset_name
 	""", {
 		'from_date': from_date,
-		'to_date': to_date
+		'to_date': to_date,
+		'asset_category': asset_category or None
 	}, as_dict=1)
 	
 	# Calculate utilization

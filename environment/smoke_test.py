@@ -11,19 +11,18 @@ def run():
     print("=== Smoke Test ===")
     print("Installed apps:", frappe.get_installed_apps())
 
-    for dt in ['Asset', 'Asset Category', 'Asset Assignment', 'Asset Maintenance', 'Production Plan']:
+    for dt in ['Tracked Asset', 'Tracked Asset Category', 'Asset Assignment', 'Tracked Asset Maintenance', 'Production Schedule', 'Vendor']:
         exists = frappe.db.exists('DocType', dt)
         print(f"  DocType '{dt}': {'OK' if exists else 'MISSING'}")
 
     # Create a test Asset Category
     try:
-        if not frappe.db.exists('Asset Category', 'Smoke Test Equipment'):
+        if not frappe.db.exists('Tracked Asset Category', 'Smoke Test Equipment'):
             cat = frappe.get_doc({
-                'doctype': 'Asset Category',
+                'doctype': 'Tracked Asset Category',
                 'category_name': 'Smoke Test Equipment',
                 'depreciation_method': 'Straight Line',
-                'total_number_of_depreciations': 5,
-                'frequency_of_depreciation': 12,
+                'useful_life': 5,
             })
             cat.insert(ignore_permissions=True)
             frappe.db.commit()
@@ -39,9 +38,9 @@ def run():
         company = frappe.db.get_single_value('Global Defaults', 'default_company') or \
                   frappe.db.get_value('Company', {}, 'name')
 
-        if not frappe.db.exists('Asset', {'asset_name': 'Smoke Test Laptop 001'}):
+        if not frappe.db.exists('Tracked Asset', {'asset_name': 'Smoke Test Laptop 001'}):
             asset = frappe.get_doc({
-                'doctype': 'Asset',
+                'doctype': 'Tracked Asset',
                 'asset_name': 'Smoke Test Laptop 001',
                 'asset_category': 'Smoke Test Equipment',
                 'company': company,

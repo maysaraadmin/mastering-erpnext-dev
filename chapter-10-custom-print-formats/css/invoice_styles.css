@@ -59,8 +59,12 @@
     border-bottom: 1px solid #ddd;
 }
 
-.items-table tbody tr:hover {
-    background-color: #f8f9fa;
+.items-table tr {
+    page-break-inside: avoid;
+}
+
+.text-right {
+    text-align: right;
 }
 
 /* Totals Section */

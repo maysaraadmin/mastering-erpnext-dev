@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-## Mastering ERPNext Development - Get Started in 5 Minutes
+## Mastering ERPNext Development
 
 This guide helps you quickly set up and explore the three complete applications included in this book.
 
@@ -8,12 +8,10 @@ This guide helps you quickly set up and explore the three complete applications 
 
 ## Prerequisites
 
-- Frappe Bench installed and configured
-- Python 3.10+
-- MariaDB 10.3+
-- Node.js 16+
+- A working Frappe v15 bench with a site that has ERPNext installed
+- The versions that v15 needs: Python 3.10 or newer (3.11 or newer on the current `version-15` branch), Node.js 18 or newer, MariaDB 10.6 or newer
 
-If you don't have Frappe Bench, follow Chapter 2 for setup instructions.
+If you don't have a bench yet, follow Chapter 2 (short) or Chapter 31 (full) first.
 
 ---
 
@@ -28,22 +26,16 @@ cd mastering-erpnext-dev
 
 ### 2. Install the Three Apps
 
+Each project has its own README with the exact install commands and prerequisites. Follow them in this order:
+
+1. `projects/asset_management/README.md`
+2. `projects/production_planning/README.md`
+3. `projects/vendor_portal/README.md`
+
+After installing, run the migrations once:
+
 ```bash
 cd ~/frappe-bench
-
-# Install Asset Management App
-bench get-app asset_management_app /path/to/mastering-erpnext-dev/projects/asset_management/asset_management_app
-bench --site your-site.local install-app asset_management_app
-
-# Install Production Planning App
-bench get-app production_planning_app /path/to/mastering-erpnext-dev/projects/production_planning/production_planning_app
-bench --site your-site.local install-app production_planning_app
-
-# Install Vendor Portal App
-bench get-app vendor_portal_app /path/to/mastering-erpnext-dev/projects/vendor_portal/vendor_portal_app
-bench --site your-site.local install-app vendor_portal_app
-
-# Run migrations
 bench --site your-site.local migrate
 ```
 
@@ -53,7 +45,7 @@ bench --site your-site.local migrate
 bench start
 ```
 
-Visit: http://localhost:8000
+Open your site in the browser (for a site named `your-site.local`, run `bench use your-site.local` first and visit `http://localhost:8000`).
 
 ---
 
@@ -71,19 +63,6 @@ Visit: http://localhost:8000
 5. View the dashboard: `/app/asset-dashboard`
 6. Run the Utilization Report
 
-**API Test:**
-```python
-# In Frappe console (bench console)
-import frappe
-
-# Get available assets
-assets = frappe.call(
-    'asset_management_app.asset_management.doctype.asset.asset.get_available_assets',
-    asset_category='Laptops'
-)
-print(assets)
-```
-
 ### Production Planning Tool
 
 **Access:** Desk > Production Planning
@@ -96,42 +75,9 @@ print(assets)
 5. Click "Get Raw Materials" for BOM explosion
 6. Submit to create work orders
 
-**API Test:**
-```python
-# Get pending sales orders
-orders = frappe.call(
-    'production_planning_app.production_planning.doctype.production_plan.production_plan.get_sales_orders',
-    from_date='2026-01-01',
-    to_date='2026-12-31',
-    company='Your Company'
-)
-print(orders)
-```
-
 ### Vendor Portal
 
-**Access:** REST API endpoints
-
-**Try This:**
-
-1. **Authenticate:**
-```bash
-curl -X POST http://localhost:8000/api/method/vendor_portal_app.vendor_portal.api.vendor.authenticate \
-  -H "Content-Type: application/json" \
-  -d '{"api_key":"your-key","api_secret":"your-secret"}'
-```
-
-2. **Get Purchase Orders:**
-```bash
-curl -X GET "http://localhost:8000/api/method/vendor_portal_app.vendor_portal.api.vendor.get_purchase_orders?vendor=VENDOR-001" \
-  -H "Authorization: Bearer YOUR-TOKEN"
-```
-
-3. **Get PO Details:**
-```bash
-curl -X GET "http://localhost:8000/api/method/vendor_portal_app.vendor_portal.api.purchase_order.get_purchase_order_details?purchase_order=PO-0001" \
-  -H "Authorization: Bearer YOUR-TOKEN"
-```
+**Access:** REST API endpoints. The endpoints, their parameters and how a vendor authenticates are documented in `projects/vendor_portal/README.md`.
 
 ---
 
@@ -180,12 +126,13 @@ bench --site your-site.local enable-scheduler
 
 ### View Logs
 
-```bash
-# Application logs
-tail -f ~/frappe-bench/sites/your-site.local/logs/web.log
+While `bench start` is running, requests and errors are printed in that terminal. Tracebacks of failed requests and background jobs are also stored in the **Error Log** list in Desk.
 
-# Error logs
-tail -f ~/frappe-bench/sites/your-site.local/logs/error.log
+On a production bench the process logs are in the bench's `logs/` folder:
+
+```bash
+tail -f ~/frappe-bench/logs/web.error.log
+tail -f ~/frappe-bench/logs/worker.error.log
 ```
 
 ### Clear Cache
@@ -223,7 +170,7 @@ bench build
 4. Create custom reports
 
 ### Expert (Weeks 7-8)
-1. Read Chapters 11-17 (Projects & Production)
+1. Read the three project chapters and the production chapters (17, 37 and 44)
 2. Study Vendor Portal app
 3. Build your own custom app
 4. Deploy to production
@@ -239,21 +186,26 @@ bench build
 ```
 
 ### Migration errors
+
+Read the first traceback: it names the patch or DocType that failed. Fix that cause and run the migration again:
+
 ```bash
-bench --site your-site.local migrate --skip-failing
+bench --site your-site.local migrate
 ```
 
+Do not skip failing patches; later patches depend on them.
+
 ### Permission errors
+
+Open your User record in Desk and add the roles the app needs (for example "Asset Manager" or "Manufacturing Manager") in the Roles section. To make a user a System Manager from the command line:
+
 ```bash
-# Add yourself to required roles
-bench --site your-site.local add-to-role your@email.com "Asset Manager"
-bench --site your-site.local add-to-role your@email.com "Manufacturing Manager"
+bench --site your-site.local add-system-manager your@email.com
 ```
 
 ### API authentication issues
-- Check API key/secret in Vendor master
-- Verify token hasn't expired (24-hour limit)
-- Check Authorization header format
+- Check the Authorization header format described in `projects/vendor_portal/README.md`
+- Check that the user behind the credentials has the roles the endpoint requires
 
 ---
 

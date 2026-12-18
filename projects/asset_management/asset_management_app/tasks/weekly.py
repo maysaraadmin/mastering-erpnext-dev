@@ -18,16 +18,16 @@ def generate_utilization_report():
 		SELECT 
 			a.asset_category,
 			COUNT(DISTINCT a.name) as total_assets,
-			COUNT(DISTINCT CASE WHEN a.status = 'Assigned' THEN a.name END) as assigned_assets,
+			COUNT(DISTINCT CASE WHEN a.status = 'In Use' THEN a.name END) as assigned_assets,
 			SUM(a.current_value) as total_value
-		FROM `tabAsset` a
+		FROM `tabTracked Asset` a
 		WHERE a.docstatus < 2
 		GROUP BY a.asset_category
 	""", as_dict=1)
 	
 	# Send report to Asset Managers
 	users = frappe.get_all('Has Role',
-		filters={'role': 'Asset Manager'},
+		filters={'role': 'Asset Manager', 'parenttype': 'User'},
 		fields=['parent']
 	)
 	

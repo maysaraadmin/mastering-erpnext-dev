@@ -32,9 +32,9 @@ echo "==> Copying app source into container..."
 
 for APP in asset_management_app production_planning_app vendor_portal_app; do
     case $APP in
-        asset_management_app)   SRC="$REPO_ROOT/projects/asset_management/asset_management_app" ;;
-        production_planning_app) SRC="$REPO_ROOT/projects/production_planning/production_planning_app" ;;
-        vendor_portal_app)      SRC="$REPO_ROOT/projects/vendor_portal/vendor_portal_app" ;;
+        asset_management_app)   SRC="$REPO_ROOT/projects/asset_management" ;;
+        production_planning_app) SRC="$REPO_ROOT/projects/production_planning" ;;
+        vendor_portal_app)      SRC="$REPO_ROOT/projects/vendor_portal" ;;
     esac
 
     echo "  Copying $APP..."

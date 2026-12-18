@@ -31,16 +31,16 @@ echo ""
 echo "==> Syncing test files..."
 for APP in asset_management_app production_planning_app vendor_portal_app; do
     case $APP in
-        asset_management_app)   SRC="$REPO_ROOT/projects/asset_management/asset_management_app" ;;
-        production_planning_app) SRC="$REPO_ROOT/projects/production_planning/production_planning_app" ;;
-        vendor_portal_app)      SRC="$REPO_ROOT/projects/vendor_portal/vendor_portal_app" ;;
+        asset_management_app)   SRC="$REPO_ROOT/projects/asset_management" ;;
+        production_planning_app) SRC="$REPO_ROOT/projects/production_planning" ;;
+        vendor_portal_app)      SRC="$REPO_ROOT/projects/vendor_portal" ;;
     esac
     docker cp "$SRC/." "$CONTAINER:/home/frappe/frappe-bench/apps/$APP/"
 done
 
 # Also sync the chapter-15 standalone tests
 docker cp "$REPO_ROOT/chapter-15-automated-testing/tests/." \
-    "$CONTAINER:/home/frappe/frappe-bench/apps/asset_management_app/asset_management/tests/"
+    "$CONTAINER:/home/frappe/frappe-bench/apps/asset_management_app/asset_management_app/asset_management/tests/"
 
 echo ""
 

@@ -1,16 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 Data Migration: Import Existing Assets
-Chapter 11: Asset Management System
+Asset Management project
 
 Run via bench console:
     bench --site <site> execute \
-        asset_management.data_migration.import_existing_assets.run \
+        asset_management_app.asset_management.data_migration.import_existing_assets.run \
         --kwargs '{"csv_path": "/path/to/assets.csv"}'
-
-Or as a one-off patch:
-    bench --site <site> run-patch \
-        asset_management.data_migration.import_existing_assets
 """
 
 import csv
@@ -78,13 +74,13 @@ def _import_row(row, results):
 	serial_number = (row.get('serial_number') or '').strip()
 
 	# Skip if already imported (idempotent)
-	if serial_number and frappe.db.exists('Asset', {'serial_number': serial_number}):
+	if serial_number and frappe.db.exists('Tracked Asset', {'serial_number': serial_number}):
 		results['skipped'] += 1
 		return
 
 	# Skip if asset_name already exists
 	asset_name = row['asset_name'].strip()
-	if frappe.db.exists('Asset', {'asset_name': asset_name}):
+	if frappe.db.exists('Tracked Asset', {'asset_name': asset_name}):
 		results['skipped'] += 1
 		return
 
@@ -96,7 +92,7 @@ def _import_row(row, results):
 		))
 
 	doc = frappe.get_doc({
-		'doctype': 'Asset',
+		'doctype': 'Tracked Asset',
 		'asset_name': asset_name,
 		'asset_category': row['asset_category'].strip(),
 		'item_code': (row.get('item_code') or '').strip() or None,

@@ -7,54 +7,100 @@ Frappe uses SocketIO (WebSocket protocol) to push updates from the server to all
 ### Architecture
 
 ```
-Client ↔ SocketIO Server ↔ Redis Queue ↔ Web Server
+Client ↔ SocketIO Server ↔ Redis ↔ Web Server / Workers
 ```
 
-The Python web server publishes events to Redis Queue. The Node.js SocketIO server subscribes to Redis and pushes events to clients in real time.
+Python publishes events to Redis. The Node.js SocketIO server subscribes to Redis and pushes each event to the browsers in the event's **room**.
+
+### Rooms: Who Receives an Event
+
+`frappe.publish_realtime()` chooses the room from its arguments:
+
+| Argument | Who receives it |
+|----------|-----------------|
+| `user="jane@example.com"` | Only that user's browser sessions |
+| `doctype=..., docname=...` | Only clients that have this document open (the form subscribes automatically, and the subscription is permission-checked) |
+| `room="..."` | An explicit room |
+| *(none of these)* | Everyone connected to the site |
+
+Always pass `user` or `doctype`/`docname` unless the message is genuinely for everybody. A site-wide event tells every logged-in user that something happened and exposes whatever you put in the message.
 
 ### Server-Side: Publishing Events
 
+Publish from server code that already runs with the right permissions — a document event, a background job — not from a whitelisted function that lets any caller broadcast arbitrary events.
+
 ```python
-@frappe.whitelist()
-def refresh_status(doc_type, doc_name):
-    """Publish a real-time event to all connected clients."""
-    event_name = f"refresh_{doc_type.lower()}"
+# hooks.py
+doc_events = {
+    "Sales Invoice": {
+        "on_submit": "your_app.events.notify_invoice_submitted",
+    }
+}
+```
+
+```python
+# your_app/events.py
+import frappe
+
+def notify_invoice_submitted(doc, method):
+    # 1. Tell everyone who has this invoice open
     frappe.publish_realtime(
-        event=event_name,
-        message={
-            "message": f"{doc_type} status refreshed!",
-            "doc_name": doc_name
-        }
+        event="invoice_submitted",
+        message={"name": doc.name},
+        doctype=doc.doctype,
+        docname=doc.name,
+        after_commit=True,   # do not announce a change that may still be rolled back
+    )
+
+    # 2. Tell the person who created it, wherever they are in the desk
+    frappe.publish_realtime(
+        event="invoice_submitted_for_owner",
+        message={"name": doc.name, "customer": doc.customer},
+        user=doc.owner,
+        after_commit=True,
     )
 ```
 
 ### Client-Side: Listening for Events
 
-```javascript
-// Listen for real-time events
-frappe.realtime.on("refresh_invoice", function(data) {
-    // Only update if this is the document currently open
-    if (cur_frm.doc.name === data.doc_name) {
-        cur_frm.reload_doc();
-    }
-});
-```
-
-### Triggering Events on Document Save
+The event name is an exact string: the client must listen for precisely what the server publishes.
 
 ```javascript
-frappe.ui.form.on('Sales Invoice', {
-    after_save: function(frm) {
-        frappe.call({
-            method: 'your_app.utils.refresh_status',
-            args: {
-                doc_type: frm.doctype,
-                doc_name: frm.docname
+frappe.ui.form.on("Sales Invoice", {
+    refresh(frm) {
+        // refresh runs many times; remove the previous listener before adding one
+        frappe.realtime.off("invoice_submitted");
+        frappe.realtime.on("invoice_submitted", (data) => {
+            if (data.name === frm.doc.name && !frm.is_dirty()) {
+                frm.reload_doc();
             }
         });
-    }
+    },
 });
 ```
+
+A listener that should work on every page goes in your app bundle (Chapter 23):
+
+```javascript
+frappe.realtime.on("invoice_submitted_for_owner", (data) => {
+    frappe.show_alert({
+        message: __("Invoice {0} for {1} was submitted", [data.name, data.customer]),
+        indicator: "green",
+    });
+});
+```
+
+Use the `frm` passed to the handler. The global `cur_frm` is `null` when no form is open and may point at a different form than the one your event is about.
+
+### Progress of a Long-Running Job
+
+```python
+for i, row in enumerate(rows, start=1):
+    process(row)
+    frappe.publish_progress(i * 100 / len(rows), title="Importing", description=row.name)
+```
+
+`frappe.publish_progress` shows a progress dialog in the browser of the user who started the job.
 
 ### Common Real-Time Use Cases
 
@@ -65,82 +111,27 @@ frappe.ui.form.on('Sales Invoice', {
 
 ---
 
-## Form Guard: Preventing Data Loss
+## Unsaved Changes and Reacting to Every Form
 
-Protect users from accidentally losing unsaved changes.
+### Unsaved-changes warning
 
-### Implementation
+You do not need to write a "form guard". The standard form already registers a `beforeunload` listener while a document has unsaved changes, so the browser asks for confirmation before the tab is closed or reloaded. (Browsers show their own generic text; custom messages are ignored.)
+
+### Running code for every DocType
+
+`frappe.ui.form.on()` takes an exact DocType name. There is no `"*"` wildcard — a handler registered under `"*"` is simply never called. To react to every form, listen to the events the form triggers on `document`:
 
 ```javascript
-// your_app/public/js/form_guard.js
-(function() {
-    'use strict';
-    
-    function attachUnloadGuard(frm) {
-        clearUnloadGuard();
-        window.onbeforeunload = function(e) {
-            try {
-                if (frm && frm.is_dirty && frm.is_dirty()) {
-                    e.preventDefault();
-                    e.returnValue = "";
-                    return "";
-                }
-            } catch (err) {
-                console.warn("Form guard error:", err);
-            }
-        };
+// in your app bundle
+$(document).on("form-refresh", (e, frm) => {
+    // runs after every refresh of any form
+    if (frm.doc.docstatus === 2) {
+        frm.dashboard.set_headline_alert(__("This document is cancelled"), "red");
     }
-    
-    function clearUnloadGuard() {
-        if (window.onbeforeunload) {
-            window.onbeforeunload = null;
-        }
-    }
-    
-    // Apply to ALL DocTypes using wildcard
-    frappe.ui.form.on('*', {
-        onload(frm) {
-            clearUnloadGuard();  // Clear stale guard from previous form
-        },
-        refresh(frm) {
-            attachUnloadGuard(frm);  // Attach for current form
-        },
-        after_save(frm) { clearUnloadGuard(); },
-        on_submit(frm) { clearUnloadGuard(); },
-        on_cancel(frm) { clearUnloadGuard(); }
-    });
-    
-    // Logout confirmation
-    function setupLogoutConfirmation() {
-        const originalLogout = frappe.ui.toolbar.logout;
-        frappe.ui.toolbar.logout = function() {
-            frappe.confirm(
-                __('Are you sure you want to logout?'),
-                () => { window.location.href = '/?cmd=logout'; },
-                () => { frappe.show_alert(__('Logout cancelled'), 'info'); }
-            );
-        };
-    }
-    
-    frappe.ready(() => { setupLogoutConfirmation(); });
-})();
+});
 ```
 
-### Register in hooks.py
-
-```python
-app_include_js = [
-    "/assets/your_app/js/form_guard.js"
-]
-```
-
-### Key Points
-
-- `frappe.ui.form.on('*', ...)` applies to ALL DocTypes — it appends to the event pipeline, not overrides
-- Clear the guard in `onload` to prevent stale warnings when switching forms
-- Attach in `refresh` because it runs whenever the form is shown
-- Modern browsers ignore custom text for `beforeunload` — they show a generic message (browser security feature)
-
+Handlers registered with `frappe.ui.form.on("Sales Order", {...})` are **added** to the ones already registered for that DocType; they do not replace them.
 ---
 
 ## Custom Buttons
@@ -167,9 +158,9 @@ frappe.ui.form.on("Lead", {
         }
         
         // Multiple buttons in groups
-        frm.add_custom_button(__("Customer"), fn, __("Create"));
-        frm.add_custom_button(__("Opportunity"), fn, __("Create"));
-        frm.add_custom_button(__("Gantt Chart"), fn, __("View"));
+        frm.add_custom_button(__("Customer"), () => frm.trigger("make_customer"), __("Create"));
+        frm.add_custom_button(__("Opportunity"), () => frm.trigger("make_opportunity"), __("Create"));
+        frm.add_custom_button(__("Gantt Chart"), () => frappe.set_route("List", "Task", "Gantt"), __("View"));
         
         // Button with confirmation
         frm.add_custom_button(__("Delete"), function() {
@@ -261,7 +252,7 @@ const dialog = new frappe.ui.Dialog({
     ],
     primary_action: function(values) {
         frappe.call({
-            method: "create_link",
+            method: "your_app.api.create_link",
             args: values,
             callback: function() { dialog.hide(); }
         });
@@ -310,7 +301,7 @@ frappe.prompt([
     }
 ], function(values) {
     frappe.call({
-        method: "rename_document",
+        method: "your_app.api.rename_document",
         args: { old_name: frm.doc.name, new_name: values.new_name },
         callback: function() { frm.reload_doc(); }
     });
@@ -333,7 +324,7 @@ Frappe Notifications are automated messaging rules that send emails, SMS, Slack 
 
 ### Creating a Notification
 
-Navigate to: Setup → Email → Notification → New
+Open the **Notification** list (type "Notification" in the search bar) → New
 
 Required fields:
 - Document Type
@@ -365,9 +356,6 @@ doc.status == "Open"
 # Multiple conditions
 doc.status == "Open" and doc.priority == "High"
 
-# Date comparison
-doc.due_date == nowdate()
-
 # List check
 doc.status in ["Open", "Pending", "In Progress"]
 
@@ -398,7 +386,7 @@ Order {{ doc.name }} - {{ doc.status }}
 {% endif %}
 
 {% for item in doc.items %}
-    <li>{{ item.item_code }} - {{ item.quantity }} x {{ item.rate }}</li>
+    <li>{{ item.item_code }} - {{ item.qty }} x {{ item.rate }}</li>
 {% endfor %}
 
 {% if comments %}
@@ -477,7 +465,7 @@ frm.set_df_property("field_name", "read_only", 0);
 
 ---
 
-## 📌 Addendum: Adding Comments Programmatically
+## Adding Comments Programmatically
 
 ### `doc.add_comment()`
 
@@ -538,9 +526,9 @@ def sync_with_external_system(self):
 
 # Log workflow change
 def on_update(self):
-    if self.has_value_changed("workflow_state"):
-        old = self.get_doc_before_save().workflow_state
-        self.add_comment("Workflow", f"State changed: {old} → {self.workflow_state}")
+    before = self.get_doc_before_save()   # None when the document is being inserted
+    if before and before.workflow_state != self.workflow_state:
+        self.add_comment("Workflow", f"State changed: {before.workflow_state} → {self.workflow_state}")
 
 # Add comment as system user
 doc.add_comment(
@@ -587,3 +575,32 @@ frappe.call({
 ### Storage
 
 Comments are stored in the `Comment` DocType. The parent document's `_comments` field caches the last 100 comments (first 100 chars each) for fast display. Real-time updates are pushed via Socket.IO.
+
+---
+
+## Exercises
+
+**Exercise 27.1 — Targeted realtime.**
+Starting state: a DocType of your own and two logged-in users in two browsers; no realtime code.
+Acceptance criteria:
+- When user A submits a document, user B — who has the same document open — sees it reload without touching the page.
+- A third session that is on a different document or page receives nothing (check the browser's WebSocket frames).
+- Rolling back the submission (make `on_submit` raise after publishing) sends no event.
+
+**Exercise 27.2 — Dialog with a server call.**
+Starting state: a form with a custom button that currently does nothing.
+Acceptance criteria:
+- The button opens a dialog with one mandatory Link field and one Date field defaulting to today.
+- The primary action calls a whitelisted method with a full dotted path, closes the dialog only on success, and reloads the form.
+- If the server raises a validation error, the dialog stays open and the message is shown.
+
+**Exercise 27.3 — All forms, no wildcard.**
+Starting state: a requirement to show a small "Cancelled" banner on every cancelled document of every DocType.
+Acceptance criteria:
+- The banner appears on cancelled documents of at least two unrelated DocTypes and on no draft or submitted document.
+- No DocType name appears in your code.
+- Navigating between forms does not stack more than one banner.
+
+---
+
+**Next Chapter**: DevOps and Deployment — taking a site to production.

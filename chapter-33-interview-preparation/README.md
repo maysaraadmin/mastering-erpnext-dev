@@ -29,21 +29,13 @@ By the end of this chapter, you will be prepared for:
 **Answer:** A DocType is a metadata definition that describes a document type in Frappe. It defines fields, permissions, relationships, and behavior.
 
 **Creating a DocType:**
-```python
-# Method 1: Programmatically
-doctype = {
-    "doctype": "DocType",
-    "name": "Custom Document",
-    "module": "Custom App",
-    "fields": [
-        {"fieldname": "title", "fieldtype": "Data", "label": "Title", "reqd": 1},
-        {"fieldname": "status", "fieldtype": "Select", "options": "Active\nInactive"}
-    ]
-}
 
-# Method 2: Using bench command
-bench new-doctype "Custom Document"
-```
+1. Enable `developer_mode` on a development site.
+2. Open **DocType > New** in Desk, choose the module of your app, add fields and permissions, save.
+3. Frappe writes `<app>/<module>/doctype/<name>/<name>.json` plus a boilerplate `.py` controller, `.js` form script and test file. Commit them.
+4. Other sites get the DocType with `bench --site <site> migrate`.
+
+With `developer_mode` off you can still create a DocType, but it is a *custom* DocType that lives only in that site's database. There is no bench command that creates a DocType.
 
 **3. What is the difference between a DocType and a Document in Frappe?**
 
@@ -83,25 +75,27 @@ app_include_css = "/assets/my_app/css/custom.css"
 
 **6. How would you implement a custom API in Frappe?**
 
-**Answer:** Use `@frappe.whitelist()` decorator to create REST endpoints:
+**Answer:** Use the `@frappe.whitelist()` decorator. The function becomes callable at `/api/method/<dotted.path>`:
 
 ```python
-# api.py
+# my_app/api.py
 import frappe
-from frappe import _
+
 
 @frappe.whitelist()
 def get_customer_orders(customer_id):
-    """Get all orders for a customer"""
-    if not frappe.has_permission("Sales Order", "read"):
-        frappe.throw(_("Not permitted"), frappe.PermissionError)
-    
-    return frappe.get_all("Sales Order", 
+    """Get the orders of a customer that the current user may read."""
+    # get_list applies role permissions, User Permissions and sharing.
+    # get_all would return every row regardless of who is asking.
+    return frappe.get_list(
+        "Sales Order",
         filters={"customer": customer_id},
-        fields=["name", "transaction_date", "grand_total", "status"]
+        fields=["name", "transaction_date", "grand_total", "status"],
     )
+```
 
-# Call from client
+```javascript
+// Call from client
 frappe.call({
     method: "my_app.api.get_customer_orders",
     args: {customer_id: "CUST-001"},
@@ -113,26 +107,21 @@ frappe.call({
 
 **7. How does Role-Based Permission work in Frappe?**
 
-**Answer:** Frappe uses a hierarchical permission system:
+**Answer:** Permissions are rules stored per DocType. Each rule is a combination of a **role**, a **permission level** and a set of **rights**.
 
-**Permission Levels:**
-- **Role**: Collection of permissions (e.g., "Sales Manager", "System Manager")
-- **Permission Level**: 0 (Read), 1 (Write), 2 (Create), 3 (Submit), 4 (Cancel), 5 (Amend)
-- **DocType Permissions**: Define which roles can access which DocTypes
-- **Row-Level Permissions**: Restrict access to specific records
+- **Role**: assigned to users (e.g. "Sales Manager", "System Manager"). A user's rights are the union of the rules of all their roles.
+- **Rights**: read, write, create, delete, submit, cancel, amend, report, export, import, share, print, email, select.
+- **Permission level (permlevel)**: an integer 0-9 that groups *fields*. Level 0 controls access to the document itself; fields with a higher `permlevel` are only readable/writable by roles that have a rule at that level. It is not a list of actions.
+- **If Owner**: the rule applies only to documents the user created.
+- **User Permissions**: restrict a user to documents linked to specific values (e.g. one Company or Territory).
+- **Sharing**: grants access to a single document to a single user.
 
 **Example:**
-```python
-# Permission setup in DocType
+```json
 {
     "permissions": [
-        {
-            "role": "Sales Manager",
-            "read": 1,
-            "write": 1,
-            "create": 1,
-            "submit": 1
-        }
+        {"role": "Sales Manager", "permlevel": 0, "read": 1, "write": 1, "create": 1, "submit": 1},
+        {"role": "Accounts Manager", "permlevel": 1, "read": 1, "write": 1}
     ]
 }
 ```
@@ -142,29 +131,33 @@ frappe.call({
 **Answer:** Workflows define state transitions and business rules for documents:
 
 **Key Components:**
-- **States**: Document status (Draft, Pending, Approved, Rejected)
-- **Transitions**: Allowed moves between states
-- **Actions**: What happens during transitions
-- **Conditions**: Rules for when transitions are allowed
+- **States**: each state has a name, the `docstatus` (0, 1 or 2) the document has in that state, and the role that may edit the document while it is in that state.
+- **Transitions**: from a state, an action (e.g. "Approve") leads to a next state; each transition names the role allowed to perform it and optionally a Python condition.
+- **Workflow State field**: a field (default `workflow_state`) added to the DocType to store the current state.
 
-**Example:**
+**Example (fieldnames of the Workflow DocType):**
 ```python
-# Workflow Definition
 workflow = {
+    "doctype": "Workflow",
+    "workflow_name": "Leave Approval",
     "document_type": "Leave Application",
+    "is_active": 1,
+    "workflow_state_field": "workflow_state",
     "states": [
-        {"state": "Draft", "allowed_roles": ["Employee"]},
-        {"state": "Pending Approval", "allowed_roles": ["Leave Manager"]},
-        {"state": "Approved", "allowed_roles": ["Leave Manager"]},
-        {"state": "Rejected", "allowed_roles": ["Leave Manager"]}
+        {"state": "Draft", "doc_status": "0", "allow_edit": "Employee"},
+        {"state": "Pending Approval", "doc_status": "0", "allow_edit": "Leave Approver"},
+        {"state": "Approved", "doc_status": "1", "allow_edit": "Leave Approver"},
+        {"state": "Rejected", "doc_status": "0", "allow_edit": "Leave Approver"},
     ],
     "transitions": [
-        {"from_state": "Draft", "to_state": "Pending Approval", "action": "Submit"},
-        {"from_state": "Pending Approval", "to_state": "Approved", "action": "Approve"},
-        {"from_state": "Pending Approval", "to_state": "Rejected", "action": "Reject"}
-    ]
+        {"state": "Draft", "action": "Submit for Approval", "next_state": "Pending Approval", "allowed": "Employee"},
+        {"state": "Pending Approval", "action": "Approve", "next_state": "Approved", "allowed": "Leave Approver"},
+        {"state": "Pending Approval", "action": "Reject", "next_state": "Rejected", "allowed": "Leave Approver"},
+    ],
 }
 ```
+
+The state and action names must exist as Workflow State and Workflow Action Master records. Transitions can only move docstatus forward (0 → 1 → 2).
 
 **9. What is the purpose of the `bench` command in Frappe?**
 
@@ -179,8 +172,8 @@ bench --site mysite.localhost backup
 
 # App Management  
 bench new-app my_custom_app
-bench get-app erpnext
-bench install-app my_custom_app
+bench get-app erpnext --branch version-15
+bench --site mysite.localhost install-app my_custom_app
 
 # Development
 bench start
@@ -194,123 +187,120 @@ bench --site mysite.localhost mariadb
 
 **10. How does Frappe manage database migrations?**
 
-**Answer:** Through patches and automatic schema management:
+**Answer:** `bench --site <site> migrate` does two different things:
 
-**Migration Process:**
-1. **Patches.txt**: Lists migration scripts in execution order
-2. **Patch Scripts**: Python files that modify database schema
-3. **Auto-execution**: Patches run automatically during `bench migrate`
-4. **Version Tracking**: Each patch records its execution
+1. **Schema sync (automatic)**: Frappe compares each DocType JSON in the installed apps with the database and adds or alters columns to match. You never write `ALTER TABLE` to add a field. Columns of removed fields are left in place (use `trim-tables` to drop them).
+2. **Patches (written by you)**: Python functions listed in the app's `patches.txt`, used to migrate *data*. Each patch runs once per site; executed patches are recorded in the Patch Log DocType.
+
+`patches.txt` has two sections: `[pre_model_sync]` patches run before the schema sync (when you still need the old columns), `[post_model_sync]` patches run after it.
 
 **Example Patch:**
 ```python
-# patches/v1_0/add_customer_credit_limit.py
+# my_app/patches/v1_0/set_default_customer_group.py
 import frappe
 
+
 def execute():
-    """Add credit_limit field to Customer"""
-    frappe.db.add_column("Customer", "credit_limit", "Decimal(18,2)")
-    frappe.db.commit()
+    """Fill customer_group on old records. Safe to run twice."""
+    frappe.db.sql(
+        """
+        UPDATE `tabCustomer`
+        SET customer_group = %s
+        WHERE customer_group IS NULL OR customer_group = ''
+        """,
+        ("Commercial",),
+    )
 ```
+
+`migrate` also syncs fixtures, dashboards and translations, and rebuilds the search index.
 
 **11. What is a patch in Frappe?**
 
-**Answer:** A patch is a Python script that modifies database schema or data during version upgrades:
-
-**Types of Patches:**
-- **Schema Patches**: Add columns, tables, indexes
-- **Data Patches**: Migrate data, fix inconsistencies
-- **Custom Patches**: Business logic updates
+**Answer:** A patch is a Python module with an `execute()` function, listed in `patches.txt`, that `bench migrate` runs exactly once per site. Patches are for data changes that the schema sync cannot do: back-filling a new field, renaming a field while keeping its values (`frappe.model.utils.rename_field.rename_field`), moving data between DocTypes, deleting obsolete records. Write them so that running them a second time does no harm.
 
 **12. How would you handle data migration in Frappe from an external system to ERPNext?**
 
 **Answer:** Use a combination of tools and approaches:
 
 **Migration Strategy:**
-1. **Data Import**: Use CSV/Excel import for basic data
-2. **Custom Scripts**: Write migration scripts for complex transformations
-3. **API Integration**: Use REST APIs for real-time sync
-4. **Data Validation**: Validate imported data before commit
+1. **Data Import tool** (or `bench data-import`) for masters that map cleanly to one DocType
+2. **Scripts** using the document API when data needs transformation, so validations and hooks still run
+3. **Load order**: masters before transactions; opening balances instead of full history where possible
+4. **Reconcile**: compare counts and totals with the legacy system before go-live
 
 **Example Migration Script:**
 ```python
-def migrate_customers():
-    """Migrate customers from legacy system"""
-    legacy_data = get_legacy_customers()
-    
-    for customer in legacy_data:
+import frappe
+
+
+def migrate_customers(rows):
+    """rows: list of dicts read from the legacy export."""
+    frappe.flags.in_import = True
+    for row in rows:
+        if frappe.db.exists("Customer", {"customer_name": row["name"]}):
+            continue
         try:
-            doc = frappe.get_doc({
+            frappe.get_doc({
                 "doctype": "Customer",
-                "customer_name": customer["name"],
-                "email": customer["email"],
-                "customer_group": "Commercial"
-            })
-            doc.insert(ignore_permissions=True)
-        except Exception as e:
-            frappe.log_error(f"Failed to migrate customer: {e}")
-    
+                "customer_name": row["name"],
+                "customer_type": "Company",
+                "customer_group": "Commercial",
+                "territory": "All Territories",
+            }).insert()
+        except Exception:
+            frappe.log_error(title=f"Customer migration failed: {row['name']}")
+    frappe.flags.in_import = False
     frappe.db.commit()
 ```
 
+Email addresses and phone numbers belong in linked Contact and Address documents, not on the Customer. Chapter 40 covers this in detail.
+
 **13. What do you know about Fixtures?**
 
-**Answer:** Fixtures are configuration data that gets exported and imported with apps:
+**Answer:** Fixtures are database records that an app exports to JSON files so they can be version-controlled and loaded into other sites.
 
-**Types of Fixtures:**
-- **DocTypes**: Document structure definitions
-- **Custom Fields**: Field definitions
-- **Roles & Permissions**: Access control
-- **Workflows**: Business process definitions
-- **Print Formats**: Template definitions
+**Typical fixtures:** Custom Field, Property Setter, Role, Workflow, Print Format, Client Script. (Standard DocTypes are not fixtures; they are already files in the app.)
 
 **Usage:**
+```python
+# hooks.py
+fixtures = [
+    "Workflow",
+    {"dt": "Custom Field", "filters": [["module", "=", "My App"]]},
+]
+```
+
 ```bash
-# Export fixtures
+# Export: writes <app>/<app>/fixtures/*.json
 bench --site mysite.localhost export-fixtures
 
-# Import fixtures  
-bench --site mysite.localhost import-fixtures
+# Import: there is no separate command; fixtures are loaded on install and on every migrate
+bench --site mysite.localhost migrate
 ```
 
 **14. What do you know about Property Setter?**
 
-**Answer:** Property Setter allows runtime modification of DocType properties without changing core code:
-
-**Use Cases:**
-- Hide fields based on conditions
-- Change field labels dynamically
-- Modify field properties
-- Set default values
+**Answer:** A Property Setter is a record that overrides one property of a standard DocType or one of its fields (label, hidden, reqd, default, options, ...) for a single site, without touching the app's files. Customize Form creates them for you. They are applied when the DocType's metadata is loaded, so they affect every user; they are static values, not conditions, so they cannot hide a field "for one role" (use `permlevel` for that) or "when X" (use `depends_on`).
 
 **Example:**
 ```python
-# Hide field for specific role
-frappe.db.set_value("Property Setter", 
-    None, "property", "hidden", 
-    {
-        "doctype_or_field": "DocField",
-        "doc_type": "Sales Order", 
-        "field_name": "delivery_date",
-        "property": "hidden",
-        "property_type": "Check",
-        "value": "1"
-    }
-)
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+# make_property_setter(doctype, fieldname, property, value, property_type)
+make_property_setter("Sales Order", "delivery_date", "reqd", 0, "Check")
 ```
+
+To ship Property Setters with an app, export them as fixtures.
 
 ### 33.2 Senior Developer Questions (15-26)
 
 **15. What is the difference between Redis cache and local cache in Frappe?**
 
-**Answer:** 
-- **Redis Cache**: Shared across multiple workers, persistent, suitable for production
-- **Local Cache**: Process-specific, faster but not shared, suitable for development
+**Answer:**
+- **Redis cache** (`frappe.cache`): shared by all web and worker processes of the bench, survives across requests, must be invalidated explicitly or with an expiry.
+- **Local cache** (`frappe.local.cache`, and `frappe.local` in general): a per-request dictionary inside one process. It is discarded when the request ends. Frappe uses it as a first-level cache in front of Redis so the same key is not fetched twice in one request.
 
-**Cache Hierarchy:**
-1. **Redis**: Global cache (mem_cache, def_query_builder)
-2. **Local**: In-process cache (request-specific data)
-3. **Database**: Source of truth
+Both are used in development and production alike. The database is the source of truth; anything in either cache must be rebuildable from it.
 
 **16. What is the difference between Frappe and ERPNext?**
 
@@ -321,7 +311,7 @@ frappe.db.set_value("Property Setter",
 **Relationship:**
 - Frappe provides: ORM, UI framework, permissions, workflows
 - ERPNext provides: Accounting, Inventory, HR, CRM modules
-- Other Frappe apps: Healthcare, Education, eCommerce
+- Other Frappe apps: HRMS, Healthcare, Education, Webshop (separate apps since v14/v15)
 
 **17. What do you know about bench commands? What commands do you know about?**
 
@@ -335,14 +325,14 @@ bench build             # Build assets
 bench watch             # Watch for changes
 
 # Database
-bench migrate           # Run migrations
-bench --site site db backup     # Backup database
-bench --site site db restore     # Restore database
+bench --site site migrate                 # Sync schema, run patches
+bench --site site backup --with-files     # Backup database and files
+bench --site site restore /path/to/backup.sql.gz
 
 # Apps
-bench new-app app_name  # Create new app
-bench get-app app_name  # Install existing app
-bench install-app app_name # Install app on site
+bench new-app app_name                     # Create new app
+bench get-app <git-url> --branch <branch>  # Download an app into the bench
+bench --site site install-app app_name     # Install app on site
 
 # Utilities
 bench doctor            # Check system health
@@ -368,30 +358,29 @@ bench --site site mariadb       # Database shell
 
 **19. How does Frappe handle database transactions? Explain commit and rollback.**
 
-**Answer:** Frappe provides transaction management at multiple levels:
+**Answer:** Each request (and each background job) runs in one database transaction.
 
-**Transaction Methods:**
+- If the request finishes without an exception, Frappe commits. (GET requests are not committed; they are expected to be read-only.)
+- If an exception propagates, Frappe rolls back everything the request wrote.
+- So inside controllers and whitelisted methods you normally never call `frappe.db.commit()`. Committing by hand breaks this all-or-nothing guarantee.
+
 ```python
-# Manual transaction control
-frappe.db.begin()     # Start transaction
-frappe.db.commit()    # Commit changes
-frappe.db.rollback()  # Rollback changes
+# Manual control: only in scripts, patches and long background jobs
+frappe.db.commit()
+frappe.db.rollback()
 
-# Savepoints for nested transactions
+# Savepoints: undo part of a transaction
 frappe.db.savepoint("sp1")
-frappe.db.rollback_to_savepoint("sp1")
-frappe.db.release_savepoint("sp1")
-
-# Document-level transactions
-doc = frappe.get_doc("Sales Order", "SO-001")
-doc.submit()  # Automatic transaction management
+try:
+    risky_step()
+except Exception:
+    frappe.db.rollback(save_point="sp1")
 ```
 
-**Transaction Rules:**
-- Each HTTP request wrapped in transaction
-- Auto-commit on successful request
-- Auto-rollback on exception
-- Write limits enforced (default 1000 writes per transaction)
+**Good to know:**
+- MariaDB DDL statements (`ALTER TABLE`, `CREATE INDEX`) commit implicitly.
+- A transaction that performs too many writes is aborted with `TooManyWritesError` (the limit is 200,000 on v15 and can be changed with `max_writes_per_transaction`); commit in batches in bulk jobs.
+- `frappe.enqueue(..., enqueue_after_commit=True)` queues the job only if the current transaction commits.
 
 **20. What are the different types of hooks in Frappe?**
 
@@ -410,83 +399,82 @@ doc_events = {
 # UI Hooks
 app_include_js = "/assets/my_app/js/custom.js"
 app_include_css = "/assets/my_app/css/custom.css"
-boot_session = "my_app.boot_session"
+doctype_js = {"Sales Order": "public/js/sales_order.js"}
+extend_bootinfo = "my_app.boot.extend_bootinfo"
 
 # Scheduler Events
 scheduler_events = {
-    "daily": ["my_app.daily_task"],
-    "weekly": ["my_app.weekly_task"]
+    "daily": ["my_app.tasks.daily_task"],
+    "cron": {"*/15 * * * *": ["my_app.tasks.every_15_minutes"]},
 }
 
-# Database Hooks
-before_insert = "my_app.before_insert"
-after_insert = "my_app.after_insert"
+# Install / migrate hooks
+after_install = "my_app.install.after_install"
+after_migrate = "my_app.install.after_migrate"
 
-# Permission Hooks
-has_permission = "my_app.check_permission"
-permission_query_conditions = "my_app.permission_filter"
+# Permission Hooks (keyed by DocType)
+has_permission = {"Sales Order": "my_app.permissions.has_permission"}
+permission_query_conditions = {"Sales Order": "my_app.permissions.get_query_conditions"}
+
+# Overrides
+override_doctype_class = {"ToDo": "my_app.overrides.CustomToDo"}
+override_whitelisted_methods = {"frappe.client.get_count": "my_app.api.get_count"}
 ```
+
+There are no top-level `before_insert` / `after_insert` hooks; document events always go inside `doc_events` (use `"*"` as the DocType to hook every DocType).
 
 **21. How do you optimize performance in Frappe applications?**
 
 **Answer:** Multi-level optimization approach:
 
-**Database Optimization:**
+**Measure first:** turn on the Recorder (`/app/recorder`), repeat the slow action, and look at the number and duration of queries.
+
+**Database:**
 ```python
-# Use specific fields instead of *
-frappe.get_all("Sales Order", fields=["name", "grand_total"])
+# Fetch only the fields you need, in one query instead of get_doc in a loop
+orders = frappe.get_all("Sales Order", filters={"docstatus": 1}, fields=["name", "grand_total"])
 
-# Use indexes properly
-frappe.db.sql("CREATE INDEX idx_customer ON `tabSales Order`(customer)")
+# Add an index for a column you filter on often
+# (or tick "Index" on the field / Search Index in Customize Form)
+frappe.db.add_index("Sales Order", ["customer", "transaction_date"])
 
-# Bulk operations
-frappe.db.bulk_insert("Sales Order Item", items_data)
+# Insert many rows without creating documents (no validations, no hooks)
+frappe.db.bulk_insert(
+    "My Log",
+    fields=["name", "message"],
+    values=[("LOG-1", "a"), ("LOG-2", "b")],
+)
 ```
 
-**Cache Optimization:**
+**Cache:**
 ```python
-# Use cache for frequently accessed data
-cache_key = "customer_rates"
-customer_rates = frappe.cache().get(cache_key)
-if not customer_rates:
-    customer_rates = get_customer_rates()
-    frappe.cache().set(cache_key, customer_rate, expires_in_sec=3600)
+def get_customer_rates():
+    cache_key = "my_app:customer_rates"
+    rates = frappe.cache().get_value(cache_key)
+    if rates is None:
+        rates = compute_customer_rates()
+        frappe.cache().set_value(cache_key, rates, expires_in_sec=3600)
+    return rates
 ```
 
-**Query Optimization:**
-```python
-# Use EXISTS instead of IN for subqueries
-frappe.db.sql("""
-    SELECT so.name FROM `tabSales Order` so
-    WHERE EXISTS (
-        SELECT 1 FROM `tabSales Order Item` soi 
-        WHERE soi.parent = so.name AND soi.item_code = %s
-    )
-""", item_code)
-```
+**Other levers:** move slow work to background jobs (`frappe.enqueue`), use `frappe.get_cached_doc` / `frappe.db.get_value(..., cache=True)` for settings and masters, and read query plans with `frappe.db.sql(query, explain=True)`.
 
 **22. What is the purpose of the `frappe.local` object?**
 
-**Answer:** Thread-local storage for request-specific data:
+**Answer:** `frappe.local` is a Werkzeug `Local`: storage that is private to the current request (or job). It is what lets one process serve several sites safely. Most `frappe.*` shortcuts are proxies to it.
 
-**Common Uses:**
+**Common attributes:**
 ```python
-# Request information
-frappe.local.request_ip      # Client IP
-frappe.local.request_url     # Request URL
-frappe.local.site            # Current site name
-
-# Database connection
-frappe.local.db              # Database instance
-frappe.local.redis           # Redis connection
-
-# User context
-frappe.local.user            # Current user
-frappe.local.session_user   # Session user
-
-# Form context (in forms)
-frappe.local.form_dict      # Form data
-frappe.local.doc            # Current document
+frappe.local.site        # current site name
+frappe.local.conf        # merged common_site_config.json + site_config.json  (frappe.conf)
+frappe.local.db          # database connection                                (frappe.db)
+frappe.local.session     # session data; frappe.session.user is the current user
+frappe.local.form_dict   # request parameters                                 (frappe.form_dict)
+frappe.local.request_ip  # client IP
+frappe.local.flags       # per-request flags such as in_import, in_test       (frappe.flags)
+frappe.local.lang        # language of the current user
+frappe.local.response    # the response being built                           (frappe.response)
+frappe.local.cache       # per-request cache dictionary
 ```
 
 **23. How does Frappe handle real-time updates?**
@@ -501,46 +489,27 @@ frappe.local.doc            # Current document
 
 **Implementation:**
 ```python
-# Server-side event emission
-frappe.publish_realtime('event_name', data, user='user@example.com')
+# Server side. Pass after_commit=True to send only once the transaction commits.
+frappe.publish_realtime("event_name", {"progress": 50}, user="user@example.com")
+```
 
-# Client-side listening
-frappe.realtime.on('event_name', function(data) {
-    console.log('Received:', data);
+```javascript
+// Client side
+frappe.realtime.on("event_name", function (data) {
+    console.log("Received:", data);
 });
 ```
 
 **24. What are the different types of fields available in Frappe?**
 
-**Answer:** Comprehensive field type system:
+**Answer:** Field types fall into four groups (Chapter 36 has the full list):
 
-**Basic Fields:**
-- **Data**: Single line text
-- **Text**: Multi-line text
-- **Int**: Integer numbers
-- **Float**: Decimal numbers
-- **Currency**: Monetary values
-- **Date**: Date picker
-- **Datetime**: Date and time
-- **Select**: Dropdown options
-- **Link**: Reference to other DocType
-- **Table**: Child table
+- **Data fields**: Data, Int, Float, Currency, Percent, Check, Select, Date, Datetime, Time, Duration, Small Text, Text, Long Text, Text Editor, Markdown Editor, HTML Editor, Code, JSON, Password, Phone, Rating, Color, Barcode, Signature, Geolocation, Autocomplete, Icon, Read Only
+- **Relationships**: Link (one document), Dynamic Link (DocType chosen by another field), Table (child table), Table MultiSelect
+- **Files**: Attach, Attach Image
+- **Layout / display only (no database column)**: Section Break, Column Break, Tab Break, Heading, HTML, Image, Button, Fold
 
-**Advanced Fields:**
-- **HTML**: Rich text content
-- **Code**: Syntax-highlighted code
-- **JSON**: JSON data structure
-- **Geolocation**: Latitude/longitude
-- **Signature**: Digital signature
-- **Barcode**: Barcode generation
-- **QR Code**: QR code generation
-
-**Special Fields:**
-- **Attach**: File uploads
-- **Image**: Image uploads
-- **Password**: Encrypted passwords
-- **Read Only**: Display-only fields
-- **Hidden**: Non-visible fields
+Points interviewers look for: Password values are stored encrypted in a separate table and read with `doc.get_password()`; "hidden" and "read only" are field *properties*, not types; there is no QR Code type; Table fields store their rows in the child DocType's own table.
 
 **25. How do you create custom reports in Frappe?**
 
@@ -567,27 +536,19 @@ def execute(filters=None):
     return columns, data
 ```
 
-**Query Reports:**
-```python
-# Simple SQL-based report
-frappe.get_doc({
-    "doctype": "Report",
-    "name": "Sales Summary",
-    "report_name": "Sales Summary",
-    "report_type": "Query Report",
-    "query": "SELECT customer, SUM(grand_total) FROM `tabSales Order` WHERE docstatus = 1 GROUP BY customer"
-})
-```
+**Query Reports:** a Report document with Report Type "Query Report" and a single SQL `SELECT` in its Query field. Only System Managers can write them, and they do not apply user permissions per row, so restrict them by role.
+
+**Report Builder:** created by users from the list view of a DocType (Report view); no code, respects permissions.
 
 **26. What is the difference between `frappe.get_doc` and `frappe.get_all`?**
 
 **Answer:** Different data retrieval methods:
 
 **frappe.get_doc():**
-- Returns single document object
-- Includes all fields and methods
-- Can modify and save
-- Higher memory usage
+- Returns a single Document object, including child tables
+- Has the controller methods; can be modified and saved
+- Does not check permissions on load (call `doc.check_permission("read")`)
+- Higher cost: one query per child table
 
 ```python
 doc = frappe.get_doc("Sales Order", "SO-001")
@@ -596,9 +557,9 @@ doc.save()
 ```
 
 **frappe.get_all():**
-- Returns list of dictionaries
-- Only specified fields
-- Read-only access
+- Returns a list of dictionaries (only `name` unless you pass `fields`)
+- One SQL query; no controller, no child tables
+- Does **not** check permissions; `frappe.get_list` is the same call with permission checks
 - Lower memory usage
 
 ```python
@@ -627,128 +588,148 @@ bench new-site site1.localhost
 bench new-site site2.localhost
 bench new-site site3.localhost
 
-# All sites share same apps
+# Sites share the code of the apps in the bench, but each chooses what to install
 bench --site site1.localhost install-app erpnext
 bench --site site2.localhost install-app erpnext
 ```
 
-**28. What is the purpose of the `frappe.conf` file?**
+In production the site is chosen from the request's `Host` header (`bench config dns_multitenant on`). Each site has its own database, `site_config.json`, files and backups; Redis and the worker processes are shared.
 
-**Answer:** Site-specific configuration file:
+**28. What is `frappe.conf`?**
 
-**Key Settings:**
-```python
-# Database configuration
-db_host = "localhost"
-db_port = 3306
-db_name = "site1_db"
+**Answer:** `frappe.conf` is not a file. It is a dictionary built for each request by merging `sites/common_site_config.json` (bench-wide) with `sites/<site>/site_config.json` (site-specific; the site file wins).
 
-# Security settings
-disable_signup = 1
-integrate_apps = ["google"]
-
-# Performance settings
-max_file_size = 10485760  # 10MB
-backup_limit = 5
-
-# Developer settings
-developer_mode = 1
-serve = True
+**Typical keys:**
+```json
+{
+    "db_name": "_1a2b3c4d5e6f7a8b",
+    "db_password": "********",
+    "db_type": "mariadb",
+    "developer_mode": 1,
+    "maintenance_mode": 0,
+    "pause_scheduler": 0,
+    "mute_emails": 1,
+    "encryption_key": "********"
+}
 ```
+
+```python
+if frappe.conf.developer_mode:
+    ...
+api_key = frappe.conf.get("my_app_api_key")
+```
+
+Set values with `bench --site <site> set-config key value` (add `-g` for the common file). Secrets for integrations are better kept in a settings DocType with Password fields than in the config file.
 
 **29. How does Frappe handle background jobs?**
 
 **Answer:** Redis-based job queue system:
 
-**Job Types:**
-- **Scheduled Jobs**: Cron-like scheduling
-- **Background Jobs**: Long-running tasks
-- **Real-time Jobs**: Immediate processing
+**Pieces:**
+- **Queues**: `short`, `default` and `long`, each with its own default timeout, stored in Redis (RQ)
+- **Workers**: `bench worker` processes that pick jobs from the queues
+- **Scheduler**: `bench schedule` enqueues the `scheduler_events` when they are due
+- **Monitoring**: the RQ Job and Scheduled Job Log DocTypes, `bench doctor`
 
 **Implementation:**
 ```python
-# Enqueue background job
+# Enqueue background job; extra keyword arguments are passed to the function
 frappe.enqueue(
-    method="my_app.long_running_task",
-    queue="default",
-    timeout=600,
-    is_async=True,
-    job_name="Process Orders"
+    "my_app.tasks.long_running_task",
+    queue="long",
+    timeout=1500,
+    job_id="process-orders",
+    deduplicate=True,
+    customer="CUST-001",
 )
 
 # Scheduled job in hooks.py
 scheduler_events = {
-    "daily": ["my_app.daily_sync"],
-    "hourly": ["my_app.hourly_cleanup"]
+    "daily": ["my_app.tasks.daily_sync"],
+    "hourly": ["my_app.tasks.hourly_cleanup"]
 }
 ```
 
+A job runs in its own transaction as the user who enqueued it; pass names, not Document objects, and reload inside the job.
+
 **30. What are the different types of DocTypes in Frappe?**
 
-**Answer:** Four main DocType categories:
+**Answer:** By the checkboxes on the DocType:
 
-**1. Document (Standard):**
-- Multiple records
-- Database table created
-- Full CRUD operations
+- **Regular DocType**: many records, own table `tab<Name>`.
+- **Submittable** (`is_submittable`): adds the Draft → Submitted → Cancelled life cycle (`docstatus` 0, 1, 2).
+- **Single** (`issingle`): exactly one record, stored as key/value rows in `tabSingles`; used for settings.
+- **Child Table** (`istable`): rows that belong to a parent document through `parent`, `parenttype`, `parentfield`; no permissions or list view of their own.
+- **Tree** (`is_tree`): hierarchical records using nested set (`lft`, `rgt`, a parent field).
+- **Virtual** (`is_virtual`): no table; the controller supplies the data from another source.
 
-**2. Single:**
-- Single record per DocType
-- Stored in tabSingles table
-- Used for configuration
-
-**3. Child Table:**
-- Linked to parent document
-- No independent existence
-- Embedded in parent form
-
-**4. Setup:**
-- System configuration
-- Usually Single DocType
-- Admin-level access
+Separately, a DocType is either **standard** (defined in an app's files) or **custom** (created on one site, stored only in its database).
 
 **31. How does Frappe handle permissions at the row level?**
 
 **Answer:** Row-level permission system:
 
-**Implementation Methods:**
-```python
-# Permission Query Conditions
-permission_query_conditions = {
-    "Sales Order": "(`tabSales Order`.owner = {user}) or (`tabSales Order`.customer in (select name from `tabCustomer` where owner = {user}))"
-}
+**Without code:** User Permissions (restrict a user to documents linked to given values), the *If Owner* option on a permission rule, and document sharing.
 
-# has_permission hook
-def has_permission(doctype, docname, ptype, user):
-    if ptype == "read":
-        doc = frappe.get_doc(doctype, docname)
-        return doc.owner == user or frappe.has_role("Sales Manager", user)
-    return False
-```
-
-**32. What is the purpose of the `frappe.db.set_value` vs `frappe.db.sql`?**
-
-**Answer:** Different database operation methods:
-
-**frappe.db.set_value():**
-- High-level API
-- Handles permissions
-- Triggers hooks
-- Auto-validation
+**With code:** two hooks, usually used together.
 
 ```python
-frappe.db.set_value("Customer", "CUST-001", "credit_limit", 50000)
+# hooks.py
+permission_query_conditions = {"Sales Order": "my_app.permissions.get_query_conditions"}
+has_permission = {"Sales Order": "my_app.permissions.has_permission"}
 ```
-
-**frappe.db.sql():**
-- Low-level SQL execution
-- Bypasses permissions
-- No hooks triggered
-- Manual validation required
 
 ```python
-frappe.db.sql("UPDATE `tabCustomer` SET credit_limit = %s WHERE name = %s", (50000, "CUST-001"))
+# my_app/permissions.py
+import frappe
+
+
+def get_query_conditions(user=None, doctype=None):
+    """Extra WHERE clause for list views and get_list()."""
+    user = user or frappe.session.user
+    if "Sales Manager" in frappe.get_roles(user):
+        return ""
+    return f"`tabSales Order`.owner = {frappe.db.escape(user)}"
+
+
+def has_permission(doc, ptype=None, user=None, debug=False):
+    """Check for a single document. Can only deny: return False to block."""
+    user = user or frappe.session.user
+    if "Sales Manager" in frappe.get_roles(user):
+        return True
+    return doc.owner == user
 ```
+
+`permission_query_conditions` only filters lists (`get_list`, list view, reports). It does not stop someone opening a document by name, which is why the `has_permission` hook is needed too. Neither applies to `frappe.get_all` or raw SQL.
+
+**32. What is the difference between `doc.save()`, `frappe.db.set_value` and `frappe.db.sql`?**
+
+**Answer:** They differ in how much of the framework runs.
+
+| | `doc.save()` | `frappe.db.set_value()` | `frappe.db.sql()` |
+|---|---|---|---|
+| Permission check | Yes (unless `ignore_permissions`) | No | No |
+| `validate` / `on_update` / `doc_events` | Yes | No | No |
+| Updates `modified`, `modified_by` | Yes | Yes (unless `update_modified=False`) | No |
+| Version (audit trail) | Yes, if Track Changes is on | No | No |
+
+```python
+# Full life cycle
+doc = frappe.get_doc("Customer", "CUST-001")
+doc.customer_group = "Commercial"
+doc.save()
+
+# Direct column update: fast, but skips validation and hooks
+frappe.db.set_value("Customer", "CUST-001", "customer_group", "Commercial")
+
+# Raw SQL: always pass values as parameters
+frappe.db.sql(
+    "UPDATE `tabCustomer` SET customer_group = %s WHERE name = %s",
+    ("Commercial", "CUST-001"),
+)
+```
+
+Use `doc.save()` by default. Use `set_value` for fields with no business rules attached (flags, counters, timestamps), and SQL for bulk updates in patches.
 
 ---
 
@@ -757,7 +738,7 @@ frappe.db.sql("UPDATE `tabCustomer` SET credit_limit = %s WHERE name = %s", (500
 ### **Technical Preparation**
 1. **Study the Source Code**: Understand core Frappe files
 2. **Practice Examples**: Build small apps demonstrating concepts
-3. **Know Version Differences**: v14 vs v15 vs v16 features
+3. **Know Version Differences**: what changed between v14 and v15 (see the Upgrade Guide)
 4. **Performance Knowledge**: Optimization techniques
 
 ### **Practical Assessment**
@@ -790,7 +771,6 @@ frappe.db.sql("UPDATE `tabCustomer` SET credit_limit = %s WHERE name = %s", (500
 ### **Community Resources**
 - Frappe Community Forum
 - GitHub Discussions
-- Frappe Discord Server
 - Stack Overflow Questions
 
 ---

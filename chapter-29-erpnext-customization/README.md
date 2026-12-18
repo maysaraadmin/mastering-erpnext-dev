@@ -21,37 +21,41 @@ Navigate to **Customize Form** → Select DocType → Add Field
 
 ### Creating Programmatically
 
-```python
-import frappe
+Use `create_custom_fields`. It creates the fields that are missing and updates the ones that exist, so it is safe to call from `after_install` and `after_migrate`:
 
-# Create a custom field
-custom_field = frappe.get_doc({
-    "doctype": "Custom Field",
-    "dt": "Customer",
-    "fieldname": "custom_tax_id",
-    "label": "Tax ID",
-    "fieldtype": "Data",
-    "insert_after": "customer_name",
-    "reqd": 0,
-    "in_list_view": 1,
-})
-custom_field.insert()
-frappe.db.commit()
+```python
+# myapp/setup.py
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+def create_fields():
+    create_custom_fields({
+        "Customer": [
+            {
+                "fieldname": "custom_tax_id",
+                "label": "Tax ID",
+                "fieldtype": "Data",
+                "insert_after": "customer_name",
+                "in_list_view": 1,
+                "module": "My App",   # marks the field as belonging to your app
+            },
+        ],
+    })
 ```
 
 ### Exporting as Fixtures
 
+Always filter. An unfiltered `"Custom Field"` entry exports **every** custom field on the site — including those created by other apps and by users — and your app would then overwrite them on every site it is installed on.
+
 ```python
 # In hooks.py
 fixtures = [
-    "Custom Field",
-    "Property Setter",
     {"dt": "Custom Field", "filters": [["module", "=", "My App"]]},
+    {"dt": "Property Setter", "filters": [["module", "=", "My App"]]},
 ]
 ```
 
 ```bash
-bench export-fixtures
+bench --site mysite export-fixtures --app myapp
 # Creates: apps/myapp/myapp/fixtures/custom_field.json
 ```
 
@@ -110,9 +114,9 @@ Fixtures are predefined data records bundled with an app for consistent setup ac
 ```python
 # hooks.py
 fixtures = [
-    "Custom Field",
-    "Property Setter",
-    "Client Script",
+    {"dt": "Custom Field", "filters": [["module", "=", "My App"]]},
+    {"dt": "Property Setter", "filters": [["module", "=", "My App"]]},
+    {"dt": "Client Script", "filters": [["module", "=", "My App"]]},
     {"dt": "Role", "filters": [["name", "in", ["Custom Role 1", "Custom Role 2"]]]},
     {"dt": "Print Format", "filters": [["module", "=", "My App"]]},
     {"dt": "Workflow", "filters": [["document_type", "=", "Leave Application"]]},
@@ -121,10 +125,11 @@ fixtures = [
 
 ```bash
 # Export fixtures
-bench export-fixtures
+bench --site mysite export-fixtures --app myapp
 
-# Fixtures auto-install when app is installed
+# Fixtures are imported when the app is installed and on every migrate
 bench --site mysite install-app myapp
+bench --site mysite migrate
 ```
 
 **Example fixture file** (`fixtures/custom_field.json`):
@@ -144,56 +149,35 @@ bench --site mysite install-app myapp
 
 ---
 
-## 4. Frappe Hooks Deep Dive
+## 4. Hooks Used for Customization
 
-The `hooks.py` file is the contract between your app and the Frappe framework. It defines how and when your app participates in system events.
+`hooks.py` is the contract between your app and the framework. Chapter 18 covers every hook in detail; these are the ones customization work relies on:
+
+| Hook | Purpose |
+|------|---------|
+| `doc_events` | React to document lifecycle events (`validate`, `on_submit`, …) of DocTypes you do not own |
+| `override_doctype_class` | Replace a DocType's controller class (§5) |
+| `override_whitelisted_methods` | Replace a built-in API method |
+| `has_permission` / `permission_query_conditions` | Restrict access with custom logic (§6) |
+| `doctype_js` / `doctype_list_js` | Add form and list scripts to existing DocTypes |
+| `app_include_js` / `app_include_css` | Load your bundles on every desk page (Chapter 23) |
+| `fixtures` | Ship Custom Fields, Property Setters and other records with the app (§3) |
+| `boot_session` / `extend_bootinfo` | Add data to `frappe.boot` when the desk loads |
+| `after_install` / `after_migrate` | Create custom fields and defaults |
 
 ```python
-# hooks.py — comprehensive example
-
-# Document Events
+# hooks.py — a typical customization app
 doc_events = {
     "Sales Order": {
-        "before_save": "myapp.custom.validate_sales_order",
-        "on_submit": "myapp.custom.create_delivery_note",
-        "on_cancel": "myapp.custom.reverse_stock",
-        "after_insert": "myapp.custom.notify_manager",
+        "validate": "myapp.custom.validate_sales_order",
+        "on_submit": "myapp.custom.notify_warehouse",
     },
-    "Customer": {
-        "after_insert": "myapp.custom.setup_customer_defaults",
-    },
-    "*": {
-        "on_trash": "myapp.custom.log_deletion",
-    }
 }
 
-# Scheduler Events
-scheduler_events = {
-    "all": ["myapp.tasks.every_minute"],
-    "hourly": ["myapp.tasks.sync_inventory"],
-    "daily": ["myapp.tasks.send_daily_report"],
-    "weekly": ["myapp.tasks.weekly_cleanup"],
-    "monthly": ["myapp.tasks.monthly_summary"],
-    "cron": {
-        "0 2 * * *": ["myapp.tasks.midnight_backup"],
-        "*/15 * * * *": ["myapp.tasks.every_15_minutes"],
-    }
-}
-
-# Override Whitelisted Methods
-override_whitelisted_methods = {
-    "frappe.client.get": "myapp.api.custom_get",
-    "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry": 
-        "myapp.overrides.custom_payment_entry",
-}
-
-# Override DocType Classes
 override_doctype_class = {
     "Sales Order": "myapp.overrides.CustomSalesOrder",
-    "Customer": "myapp.overrides.CustomCustomer",
 }
 
-# Permission Hooks
 has_permission = {
     "Sales Order": "myapp.permissions.sales_order_permission",
 }
@@ -202,41 +186,26 @@ permission_query_conditions = {
     "Sales Order": "myapp.permissions.get_permission_query_conditions",
 }
 
-# Include JS/CSS
-app_include_js = ["/assets/myapp/js/custom.js"]
-app_include_css = ["/assets/myapp/css/custom.css"]
-
-# DocType-specific JS
 doctype_js = {
     "Sales Order": "public/js/sales_order.js",
-    "Customer": "public/js/customer.js",
 }
 
-doctype_list_js = {
-    "Sales Order": "public/js/sales_order_list.js",
-}
+app_include_js = ["myapp.bundle.js"]
 
-# Session Hooks
-on_login = "myapp.auth.on_login"
-on_logout = "myapp.auth.on_logout"
-on_session_creation = "myapp.auth.on_session_creation"
-
-# Boot Session (data sent to client on login)
-# Note: boot_session is NOT a valid hook name — use extend_bootinfo instead
-extend_bootinfo = "myapp.boot.boot_session"
-
-# Installation
-after_install = "myapp.setup.after_install"
-after_migrate = "myapp.setup.after_migrate"
-before_migrate = "myapp.setup.before_migrate"
+after_install = "myapp.setup.create_fields"
+after_migrate = "myapp.setup.create_fields"
 ```
+
+Overriding a widely used method such as `frappe.client.get` through `override_whitelisted_methods` changes behaviour for the whole desk; override only the specific method you need.
 
 ---
 
-## 5. Override DocType Classes (Monkey Patching via hooks)
+## 5. Override DocType Classes
 
 ```python
 # myapp/overrides.py
+import frappe
+from frappe import _
 from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
 
 class CustomSalesOrder(SalesOrder):
@@ -246,7 +215,7 @@ class CustomSalesOrder(SalesOrder):
 
     def custom_validation(self):
         if self.grand_total > 1000000:
-            frappe.throw("Orders above 1M require special approval")
+            frappe.throw(_("Orders above 1M require special approval"))
 
     def on_submit(self):
         super().on_submit()
@@ -271,25 +240,35 @@ override_doctype_class = {
 
 ## 6. Permission Hooks
 
+The example restricts Sales Managers to Sales Orders of their own territory. `custom_territory` is a Custom Field (Link → Territory) added to **User**; stock ERPNext has no territory field on User.
+
 ```python
 # myapp/permissions.py
 import frappe
 
-def sales_order_permission(doc, ptype, user):
-    """Custom permission logic for Sales Orders"""
-    # Sales Manager can only see orders from their territory
-    if "Sales Manager" in frappe.get_roles(user):
-        user_territory = frappe.db.get_value("User", user, "territory")
-        if doc and doc.territory != user_territory:
-            return False
-    return True
+def _restricted_territory(user):
+    """Territory the user is limited to, or None for no restriction."""
+    if "Sales Manager" not in frappe.get_roles(user):
+        return None
+    return frappe.db.get_value("User", user, "custom_territory")
+
+def sales_order_permission(doc, ptype=None, user=None):
+    """Document-level check: return False to deny, None to leave it to role permissions."""
+    user = user or frappe.session.user
+    territory = _restricted_territory(user)
+    if territory and doc.territory != territory:
+        return False
+    return None
 
 def get_permission_query_conditions(user):
-    """Add conditions to list queries"""
-    if "Sales Manager" in frappe.get_roles(user):
-        user_territory = frappe.db.get_value("User", user, "territory")
-        return f"`tabSales Order`.territory = '{user_territory}'"
-    return ""
+    """SQL fragment added to every list query on Sales Order."""
+    user = user or frappe.session.user
+    territory = _restricted_territory(user)
+    if not territory:
+        return ""
+    # Never interpolate a value into SQL without escaping it.
+    # Territory names are user data and may contain quotes.
+    return f"`tabSales Order`.territory = {frappe.db.escape(territory)}"
 ```
 
 ```python
@@ -302,6 +281,8 @@ permission_query_conditions = {
     "Sales Order": "myapp.permissions.get_permission_query_conditions",
 }
 ```
+
+For a plain "user X may only see records linked to value Y" rule you do not need code at all: create a **User Permission** (§12). Use these hooks when the rule cannot be expressed that way.
 
 ---
 
@@ -317,6 +298,7 @@ from frappe import _
 
 def execute(filters=None):
     """Main entry point for script report"""
+    filters = frappe._dict(filters or {})
     columns = get_columns()
     data = get_data(filters)
     return columns, data
@@ -359,11 +341,13 @@ def get_data(filters):
     """, filters, as_dict=True)
 
 def get_conditions(filters):
+    # Only fixed SQL text is added here; the values themselves are passed
+    # separately as query parameters (%(name)s), never formatted into the string.
     conditions = ""
     if filters.get("from_date"):
-        conditions += " AND posting_date >= %(from_date)s"
+        conditions += " AND transaction_date >= %(from_date)s"
     if filters.get("to_date"):
-        conditions += " AND posting_date <= %(to_date)s"
+        conditions += " AND transaction_date <= %(to_date)s"
     if filters.get("customer"):
         conditions += " AND customer = %(customer)s"
     return conditions
@@ -394,7 +378,7 @@ def get_conditions(filters):
 | Table MultiSelect | — | Multi-select child table |
 | Attach | TEXT | File attachment |
 | Attach Image | TEXT | Image attachment |
-| HTML | LONGTEXT | HTML content |
+| HTML | — | Display-only HTML in the form (no column) |
 | Code | LONGTEXT | Code editor |
 | Markdown Editor | LONGTEXT | Markdown content |
 | Color | VARCHAR(140) | Color picker |
@@ -402,13 +386,14 @@ def get_conditions(filters):
 | Geolocation | LONGTEXT | Map coordinates |
 | Signature | LONGTEXT | Signature pad |
 | Password | TEXT | Encrypted password |
-| Read Only | — | Display only |
+| Read Only | VARCHAR(140) | Display only |
 | Section Break | — | UI section divider |
 | Column Break | — | UI column divider |
 | Tab Break | — | UI tab divider |
 | Fold | — | Collapsible section |
 | Heading | — | Section heading |
-| HTML Editor | LONGTEXT | Rich text editor |
+| Text Editor | LONGTEXT | Rich text editor |
+| HTML Editor | LONGTEXT | HTML source editor |
 | JSON | LONGTEXT | JSON data |
 | Autocomplete | VARCHAR(140) | Autocomplete input |
 
@@ -416,23 +401,19 @@ def get_conditions(filters):
 
 ---
 
-## 9. DocType Namespacing
+## 9. DocType Naming
 
-When creating custom DocTypes, use proper namespacing to avoid conflicts:
+DocType names are global to a site: two apps cannot both define "Order". The controller class name and the table name are derived from the DocType name, so choose names that will not collide with ERPNext or other apps.
 
-```python
-# Bad: Generic names that may conflict
-class Item(Document): pass
-class Order(Document): pass
-
-# Good: Namespaced names
-class MyAppItem(Document): pass
-class MyAppSalesOrder(Document): pass
-```
+| Avoid | Prefer |
+|-------|--------|
+| `Item` | `Rental Item` |
+| `Order` | `Catering Order` |
+| `Settings` | `Rental Settings` |
 
 **Naming conventions:**
-- DocType names: `{App Name} {Entity}` → `"HR Leave Request"`, `"Asset Maintenance Log"`
-- Module names: lowercase with underscores → `hr`, `asset_management`
+- DocType names: Title Case with spaces, specific to your domain → `"Asset Maintenance Log"`
+- Module names: Title Case in the UI, stored as lowercase with underscores on disk → `asset_management`
 - App names: lowercase with underscores → `my_custom_app`
 
 ---
@@ -452,7 +433,7 @@ class MyAppSalesOrder(Document): pass
 
 ---
 
-## 11. Interview Questions & Key Concepts
+## 11. Key Concepts Recap
 
 ### What is the difference between a DocType and a Document?
 - **DocType**: The schema/blueprint (like a class definition)
@@ -460,11 +441,6 @@ class MyAppSalesOrder(Document): pass
 
 ### What is the Singles table?
 Single DocTypes (like System Settings) store their data in `tabSingles` as key-value pairs instead of having their own table. Access with `frappe.db.get_single_value("System Settings", "field_name")`.
-
-### How does Frappe handle database migrations?
-Two-phase system:
-1. **Automatic schema sync** — `bench migrate` reads DocType JSON files and syncs database schema
-2. **Manual patches** — Python scripts in `patches.txt` for data transformations
 
 ### What is the architecture of Frappe?
 Frappe follows an **MVT-like** (Model-View-Template) pattern but is more accurately described as **meta-driven MVC**:
@@ -484,86 +460,23 @@ bench --site target-site install-app myapp
 bench --site target-site migrate
 ```
 
-### Safe approach to change field type
-```python
-# 1. Write a patch to handle existing data
-def execute():
-    # Convert empty strings to 0 for float fields
-    frappe.db.sql("""
-        UPDATE `tabMyDocType`
-        SET my_field = 0
-        WHERE my_field = '' OR my_field IS NULL
-    """)
-    frappe.db.commit()
-
-# 2. Then change the field type in DocType
-# 3. Run bench migrate
-```
-
 ---
 
-## Best Practices
+## 12. Frappe's Built-in Tools for Customization Work
 
-1. **Never touch the core** — always create a custom app
-2. **Use hooks** for extending behavior, not monkey patching directly
-3. **Use fixtures** for configuration that needs to be version-controlled
-4. **Use Property Setters** for UI customizations that survive upgrades
-5. **Test on staging** before applying to production
-6. **Document everything** — future you will thank present you
-7. **Use `ignore_permissions=True`** only in background jobs and migrations, never in user-facing code
-8. **Commit after bulk operations** — `frappe.db.commit()` periodically in loops
+Use the low-code tools before writing code, and use these to check your work.
 
-
----
-
-## 📌 Addendum: ERPNext Customization Philosophy and Useful Tools
-
-### The Golden Rules of Customization
-
-1. **Never touch the core** — always create a new app to hold customizations
-2. **Hooks, patches, monkey patching, custom forms, property setters, server and client scripts** are the correct ways to customize core ERPNext or any Frappe app
-3. **Low-code first** — use built-in tools before writing code
-4. **Test thoroughly** — customizations can impact performance, security, and upgradeability
-
-### Customization vs Configuration vs Extension
-
-- **Configuration**: Setting up existing features (tax rates, currencies, workflows)
-- **Customization**: Modifying existing behavior (adding fields, changing logic)
-- **Extension**: Adding new features that don't exist (new DocTypes, new apps)
-- **Development**: Building entirely new systems from scratch
-
-### hooks.py — The Contract with Frappe
-
-The `hooks.py` file is like a contract between your app and the Frappe framework. It specifies exactly how and when your app participates in system events. The framework uses this configuration to dynamically compose and execute functions at runtime.
-
-Key hooks summary:
-
-| Hook | Purpose |
-|------|---------|
-| `doc_events` | Document lifecycle events (before_save, on_submit, etc.) |
-| `scheduler_events` | Scheduled tasks (daily, hourly, cron) |
-| `override_whitelisted_methods` | Replace built-in API methods |
-| `override_doctype_class` | Replace DocType controller classes |
-| `has_permission` | Custom permission logic |
-| `permission_query_conditions` | Add conditions to list queries |
-| `extend_bootinfo` | Modify data sent to client on login |
-| `on_login` / `on_logout` | Session lifecycle hooks |
-| `app_include_js` / `app_include_css` | Include custom assets |
-| `doctype_js` | DocType-specific JavaScript |
-
-### Frappe's Built-in Developer Tools
-
-#### Permission Inspector (`/app/permission-inspector`)
+### Permission Inspector (`/app/permission-inspector`) — v15+
 Debugs why a user has or doesn't have a specific permission. Tests a combination of DocType + Document + User + Permission Type and shows detailed logs explaining the decision.
 
 Use when: debugging permission issues, verifying configurations, troubleshooting access problems.
 
-#### Role Permission Manager (`/app/permission-manager`)
+### Role Permissions Manager (`/app/permission-manager`)
 Reviews and manages permissions for a specific role on a specific DocType. Shows all permission rules, allows adding/modifying/removing rules.
 
 Use when: managing permissions for core/system DocTypes, bulk permission management.
 
-#### User Permissions (`/app/user-permission`)
+### User Permissions (`/app/user-permission`)
 Restricts users to specific document records based on linked document values. Example: a Sales Manager can only see orders from their territory.
 
 How it works:
@@ -573,16 +486,16 @@ How it works:
 4. Select the "For Value" (specific record to allow)
 5. Optionally select "Apply To" DocTypes
 
-#### Permitted Documents For User (Report)
+### Permitted Documents For User (Report)
 Shows only the documents a specific user can access. Useful for testing and verifying permission configurations.
 
-#### Impersonate User Tool
-Allows admin to log in as another user without knowing their password — for testing purposes only. Located at `/app/user/<user-name>`. Admin must provide a reason, which is notified to the user on their next login.
+### Impersonate User — v15+
+Allows an administrator to log in as another user without knowing their password — for testing purposes only. Available from the User document. A reason must be given, and the user is notified.
 
-#### System Console (`/app/system-console`)
+### System Console (`/app/system-console`)
 Run Python code or SQL queries directly from the browser. Has a "Commit" checkbox — if unchecked, changes are rolled back. Useful for testing code without creating files.
 
-#### Commit App (Third-party)
+### Commit App (Third-party)
 A Frappe app that provides:
 1. Lists every API in your system with documentation and testing capability
 2. Draws ERD (Entity Relationship Diagram) for your database
@@ -603,3 +516,46 @@ bench --site {site_name} install-app commit
 | Security | Custom code can introduce vulnerabilities — follow best practices |
 | Upgradeability | Test customizations after every Frappe/ERPNext upgrade |
 | Support | Heavy customizations make community support harder |
+
+---
+
+## Best Practices
+
+1. **Never touch the core** — always create a custom app
+2. **Use hooks** for extending behavior, not monkey patching directly
+3. **Use fixtures** for configuration that needs to be version-controlled
+4. **Use Property Setters** for UI customizations that survive upgrades
+5. **Test on staging** before applying to production
+6. **Document everything** — future you will thank present you
+7. **Use `ignore_permissions=True`** only in background jobs and migrations, never in user-facing code
+8. **Do not commit inside document events or patches** — Frappe manages those transactions; commit in batches only in standalone scripts and long background jobs
+
+
+---
+
+## Exercises
+
+**Exercise 29.1 — Ship a customization.**
+Starting state: on a development site, by hand, one Custom Field and one Property Setter on Customer; an empty custom app.
+Acceptance criteria:
+- Installing your app on a **fresh** site creates both, with no manual steps.
+- The fixtures file contains only your two records, not the other custom fields of the development site.
+- Running `bench migrate` twice produces no duplicates and no errors.
+
+**Exercise 29.2 — Territory restriction that survives a quote.**
+Starting state: the hooks from §6 not yet registered; a Territory named `Côte d'Ivoire`; a Sales Manager assigned to it.
+Acceptance criteria:
+- That user's Sales Order list shows only that territory and loads without a SQL error.
+- Opening an order from another territory by URL is refused.
+- A user without the Sales Manager role is unaffected.
+
+**Exercise 29.3 — Extend a core controller.**
+Starting state: a requirement that Sales Orders above a configurable amount cannot be submitted without a value in a custom "Approval Reference" field.
+Acceptance criteria:
+- Implemented without modifying any file under `apps/erpnext`.
+- ERPNext's own Sales Order validation still runs (prove it with a case that core rejects).
+- The threshold is read from a Single DocType of your app, not hard-coded.
+
+---
+
+**Next Chapter**: Advanced Client-Side Scripting.

@@ -33,8 +33,10 @@ frappe.ui.form.on("Sales Order", {
     // Field change events
     customer: function(frm) {
         if (frm.doc.customer) {
-            frappe.db.get_value("Customer", frm.doc.customer, "credit_limit", (r) => {
-                frm.set_value("credit_limit", r.credit_limit);
+            frappe.db.get_value("Customer", frm.doc.customer, "payment_terms", (r) => {
+                if (r && r.payment_terms) {
+                    frm.set_value("payment_terms_template", r.payment_terms);
+                }
             });
         }
     },
@@ -51,19 +53,30 @@ frappe.ui.form.on("Sales Order", {
         frappe.show_alert({ message: __("Saved"), indicator: "green" });
     },
 
-    // Before submit
+    // Before submit: return a Promise to make the form wait.
+    // Resolve to continue, reject to stop.
+    // (frappe.confirm() itself returns a dialog, not a Promise, so returning it would not block anything.)
     before_submit: function(frm) {
-        return frappe.confirm(__("Are you sure you want to submit?"));
+        if (frm.doc.grand_total < 100000) return;
+        return new Promise((resolve, reject) => {
+            frappe.confirm(
+                __("This order is above 100,000. Submit anyway?"),
+                () => resolve(),
+                () => reject()
+            );
+        });
     },
 
     // On submit
     on_submit: function(frm) {
-        frappe.msgprint(__("Order submitted successfully"));
+        frappe.show_alert({ message: __("Order submitted"), indicator: "green" });
     },
 
-    // Before cancel
+    // Before cancel: same pattern
     before_cancel: function(frm) {
-        return frappe.confirm(__("Cancel this order?"));
+        return new Promise((resolve, reject) => {
+            frappe.confirm(__("Cancel this order?"), () => resolve(), () => reject());
+        });
     },
 
     // Timeline refresh
@@ -79,6 +92,17 @@ frappe.ui.form.on("Sales Order", {
 
 ```javascript
 frappe.ui.form.on("Sales Order", {
+    // Defaults for a new document belong in onload, guarded by is_new().
+    // Never call frm.set_value() unconditionally in refresh: refresh runs after
+    // every load and save, so it would overwrite data and mark every form as unsaved.
+    onload: function(frm) {
+        if (frm.is_new() && !frm.doc.delivery_date) {
+            frm.set_value(
+                "delivery_date",
+                frappe.datetime.add_days(frappe.datetime.get_today(), 7)
+            );
+        }
+    },
     refresh: function(frm) {
         // Show/hide fields
         frm.toggle_display("discount_amount", frm.doc.apply_discount_on === "Grand Total");
@@ -88,15 +112,6 @@ frappe.ui.form.on("Sales Order", {
 
         // Make field mandatory dynamically
         frm.toggle_reqd("delivery_date", frm.doc.order_type === "Sales");
-
-        // Set field value
-        frm.set_value("status", "Draft");
-
-        // Set multiple values
-        frm.set_value({
-            "status": "Draft",
-            "delivery_date": frappe.datetime.add_days(frappe.datetime.get_today(), 7),
-        });
 
         // Scroll to field
         frm.scroll_to_field("grand_total");
@@ -147,7 +162,7 @@ frappe.ui.form.on("Sales Order", {
             args: {
                 doctype: "Customer",
                 filters: { name: frm.doc.customer },
-                fieldname: ["disabled", "credit_limit"],
+                fieldname: ["disabled"],
             },
             callback: function(r) {
                 if (r.message && r.message.disabled) {
@@ -173,7 +188,7 @@ frappe.call({
     freeze_message: __("Loading..."),
     callback: function(r) {
         if (r.message) {
-            frm.set_value("credit_limit", r.message.credit_limit);
+            frm.set_value("payment_terms_template", r.message.payment_terms);
         }
     },
     error: function(r) {
@@ -192,8 +207,8 @@ async function loadCustomerData(customer) {
 }
 
 // frappe.db shortcuts
-frappe.db.get_value("Customer", frm.doc.customer, "credit_limit", (r) => {
-    console.log(r.credit_limit);
+frappe.db.get_value("Customer", frm.doc.customer, "customer_group", (r) => {
+    console.log(r.customer_group);
 });
 
 frappe.db.get_doc("Customer", frm.doc.customer).then((doc) => {
@@ -301,6 +316,11 @@ let warehouse = d.get_value("warehouse");
 ### Python/JS Interaction
 
 ```javascript
+// A plain helper function: call it directly from the handlers below
+function update_total_qty(frm) {
+    const total = (frm.doc.items || []).reduce((sum, row) => sum + (row.qty || 0), 0);
+    frm.set_value("total_qty", total);
+}
 // Listen to child table events
 frappe.ui.form.on("Sales Order Item", {
     // When a row is added
@@ -312,7 +332,7 @@ frappe.ui.form.on("Sales Order Item", {
 
     // When a row is removed
     items_remove: function(frm, cdt, cdn) {
-        frm.trigger("calculate_totals");
+        update_total_qty(frm);
     },
 
     // Field change in child row
@@ -332,7 +352,7 @@ frappe.ui.form.on("Sales Order Item", {
     qty: function(frm, cdt, cdn) {
         let row = locals[cdt][cdn];
         frappe.model.set_value(cdt, cdn, "amount", row.qty * row.rate);
-        frm.trigger("calculate_totals");
+        update_total_qty(frm);
     },
 
     rate: function(frm, cdt, cdn) {
@@ -473,29 +493,25 @@ frappe.ui.form.on("Sales Order", {
 
 ---
 
-## 9. Override Client Script Hooks
+## 9. Adding to an Existing Form Script
+
+`frappe.ui.form.on()` **adds** a handler; it never replaces the ones already registered. ERPNext's own `refresh` logic for Sales Order still runs. So there is nothing to "save and call" — just register your handler:
 
 ```javascript
-// Override an existing client script method
-// In your custom app's JS file (loaded via app_include_js or doctype_js)
-
-// Save original handler
-const _original_refresh = frappe.ui.form.handlers["Sales Order"]["refresh"];
-
-// Override with your version
+// In a file registered through doctype_js in hooks.py
 frappe.ui.form.on("Sales Order", {
     refresh: function(frm) {
-        // Call original first
-        if (_original_refresh) {
-            _original_refresh.forEach((fn) => fn(frm));
-        }
-        // Add your custom logic
+        // Runs in addition to ERPNext's refresh handlers
         frm.add_custom_button(__("My Custom Action"), function() {
             // custom action
         });
     },
 });
 ```
+
+Do not try to wrap the existing handlers by reading `frappe.ui.form.handlers["Sales Order"]["refresh"]` and calling them from your own handler: your handler is appended to that same array, so it would call itself without end.
+
+Order matters if you want to undo something core did: handlers registered with `frappe.ui.form.on()` run in registration order, and methods of ERPNext's controller classes (`frm.cscript.refresh`) run **after** all of them. A button added by such a class therefore cannot be removed from your `refresh` handler; hide the feature through permissions or settings instead.
 
 ---
 
@@ -519,12 +535,14 @@ frappe.ui.form.on("Sales Order", {
 
 ```python
 # myapp/api.py
+import frappe
+from frappe.model.mapper import get_mapped_doc
+
 @frappe.whitelist()
 def make_purchase_order(source_name, target_doc=None):
-    from frappe.model.mapper import get_mapped_doc
-
+    # get_mapped_doc checks that the caller may read the source document
     def set_missing_values(source, target):
-        target.supplier = frappe.db.get_value("Item", source.items[0].item_code, "default_supplier")
+        target.run_method("set_missing_values")
 
     return get_mapped_doc(
         "Sales Order",
@@ -532,17 +550,14 @@ def make_purchase_order(source_name, target_doc=None):
         {
             "Sales Order": {
                 "doctype": "Purchase Order",
-                "field_map": {
-                    "name": "sales_order",
-                    "transaction_date": "transaction_date",
-                },
+                "field_no_map": ["customer", "customer_name"],
+                "validation": {"docstatus": ["=", 1]},
             },
             "Sales Order Item": {
                 "doctype": "Purchase Order Item",
                 "field_map": {
-                    "item_code": "item_code",
-                    "qty": "qty",
-                    "rate": "rate",
+                    "name": "sales_order_item",
+                    "parent": "sales_order",
                 },
             },
         },
@@ -551,6 +566,8 @@ def make_purchase_order(source_name, target_doc=None):
     )
 ```
 
+Fields with the same name in source and target (`item_code`, `qty`, `rate`, …) are copied automatically; `field_map` is only for fields whose names differ. The user picks the supplier on the new Purchase Order.
+
 ---
 
 ## 11. Form Field `$wrapper` and Custom HTML
@@ -558,15 +575,15 @@ def make_purchase_order(source_name, target_doc=None):
 ```javascript
 frappe.ui.form.on("Sales Order", {
     refresh: function(frm) {
-        // Access field wrapper to inject custom HTML
+        // refresh runs many times: remove what a previous refresh added
         let field = frm.get_field("customer");
         let $wrapper = field.$wrapper;
+        $wrapper.find(".custom-info").remove();
 
-        // Add custom element after field
-        $wrapper.find(".control-value").after(
-            `<div class="custom-info text-muted small">
-                Customer since: ${frm.doc.customer_creation_date || "N/A"}
-            </div>`
+        // Escape document values before putting them into HTML
+        const since = frappe.utils.escape_html(frm.doc.custom_customer_since || __("N/A"));
+        $wrapper.append(
+            `<div class="custom-info text-muted small">${__("Customer since")}: ${since}</div>`
         );
 
         // Render custom HTML in a HTML field
@@ -585,19 +602,40 @@ frappe.ui.form.on("Sales Order", {
 
 ## 12. Quick Entry Dialog Customization
 
-```javascript
-// Customize the quick entry dialog for a DocType
-frappe.ui.form.on("Customer", {
-    onload: function(frm) {
-        // This runs when quick entry dialog opens
-        if (frm.is_new()) {
-            frm.set_value("customer_group", "Commercial");
-            frm.set_value("territory", frappe.defaults.get_default("territory"));
-        }
-    },
-});
+The Quick Entry dialog (the small form shown when you create a record from a Link field) is **not** a `frappe.ui.form.Form`. Form scripts registered with `frappe.ui.form.on()` — `onload`, `refresh`, `set_query` — do not run in it.
 
-// Programmatically open quick entry
+Frappe looks for a class named `frappe.ui.form.<DocTypeWithoutSpaces>QuickEntryForm` and uses it instead of the default. Define one in your **app bundle** (not in the DocType's form script — Quick Entry can open from any page):
+
+```javascript
+// part of myapp.bundle.js
+frappe.provide("frappe.ui.form");
+
+frappe.ui.form.RentalItemQuickEntryForm = class RentalItemQuickEntryForm extends (
+    frappe.ui.form.QuickEntryForm
+) {
+    render_dialog() {
+        super.render_dialog();
+
+        // Defaults
+        this.dialog.set_value("status", "Available");
+
+        // Link filter that depends on another field of the dialog
+        this.dialog.fields_dict.sub_category.get_query = () => ({
+            filters: { parent_category: this.dialog.get_value("category") },
+        });
+
+        // Clear the dependent field when its parent changes
+        this.dialog.fields_dict.category.df.onchange = () => {
+            this.dialog.set_value("sub_category", "");
+        };
+    }
+};
+```
+
+ERPNext does the same for its own DocTypes (for example `frappe.ui.form.CustomerQuickEntryForm`).
+
+```javascript
+// Open a new document with preset values (Quick Entry if the DocType allows it)
 frappe.new_doc("Customer", {
     customer_name: "New Customer",
     customer_group: "Commercial",
@@ -622,9 +660,8 @@ frm.refresh_field("grand_total");
 // Refresh entire form
 frm.refresh();
 
-// Trigger a field event programmatically
+// Run the handlers registered for a field or event
 frm.trigger("customer");
-frm.trigger("calculate_totals");
 
 // Refresh list view
 if (cur_list) cur_list.refresh();
@@ -632,34 +669,9 @@ if (cur_list) cur_list.refresh();
 
 ---
 
-## 14. Comment Feature
+## 14. Custom Jinja Filters (Server-Side)
 
-```javascript
-// Add a comment from client script
-frappe.call({
-    method: "frappe.desk.form.utils.add_comment",
-    args: {
-        reference_doctype: frm.doctype,
-        reference_name: frm.docname,
-        content: "Order reviewed and approved",
-        comment_email: frappe.session.user,
-        comment_by: frappe.session.user_fullname,
-    },
-    callback: function() {
-        frm.reload_doc();
-    },
-});
-```
-
-```python
-# From server side
-doc = frappe.get_doc("Sales Order", "SO-0001")
-doc.add_comment("Comment", "Order reviewed and approved")
-```
-
----
-
-## 15. Custom Jinja Filters
+Not client scripting, but frequently needed alongside it for print formats and web templates.
 
 ```python
 # myapp/jinja_filters.py
@@ -704,7 +716,7 @@ jinja = {
 
 ---
 
-## 16. Language Toggle in Navbar
+## 15. Language Toggle in Navbar
 
 ```python
 # hooks.py
@@ -759,290 +771,108 @@ $(document).on("toolbar_setup", function() {
 
 ---
 
-## 17. Keyboard Shortcuts
+## 16. Keyboard Shortcuts
 
 ```javascript
-// Register custom keyboard shortcuts
+// Register a custom keyboard shortcut (in your app bundle)
 frappe.ui.keys.add_shortcut({
-    shortcut: "ctrl+shift+s",
+    shortcut: "alt+shift+d",
     action: function() {
-        if (cur_frm) {
-            cur_frm.save();
-        }
+        // cur_frm is acceptable here: this code runs outside any form handler
+        if (!cur_frm || cur_frm.is_new()) return;
+        cur_frm.copy_doc();
     },
-    description: __("Save current form"),
-    page: "Form",
-    ignore_inputs: false,
+    description: __("Duplicate current document"),
+    ignore_inputs: true,
 });
-
-// Remove a shortcut
-frappe.ui.keys.remove_shortcut("ctrl+shift+s");
-
-// List all shortcuts
-console.log(frappe.ui.keys.get_all_shortcuts());
 ```
+
+- Leave out `page` to make the shortcut global, or pass a page **object** (for example `frm.page`) to limit it to that page. A string such as `"Form"` does not work.
+- Registered shortcuts with a description are listed in the keyboard shortcuts dialog (Help → Keyboard Shortcuts).
 
 ---
 
-## Best Practices
-
-1. **Use `frm.trigger()` instead of calling functions directly** — keeps event chain intact
-2. **Always check `frm.doc.docstatus`** before showing action buttons
-3. **Use `frappe.xcall()` for async/await** instead of callback hell
-4. **Debounce expensive operations** in field change handlers
-5. **Use `locals[cdt][cdn]`** to access child row data in child table events
-6. **Never use `cur_frm` inside form event handlers** — use the `frm` parameter
-7. **Use `frm.set_df_property()`** for dynamic field property changes
-8. **Clean up event listeners** if you add them manually to avoid memory leaks
-
-
----
-
-## 18. Quick Entry — Adding `get_query` Filters
-
-Quick Entry forms don't execute DocType custom scripts, so `get_query` filters defined in form scripts don't apply. Fix this by monkey-patching `frappe.ui.form.make_quick_entry`.
-
-### The Pattern
-
-```javascript
-// In your app's bundle JS (loaded via app_include_js)
-
-// 1. Define rules per DocType
-window.quick_entry_query_rules = {
-    "Sales Order": {
-        // Filter contacts by selected customer
-        contact: (dialog) => ({
-            filters: { customer: dialog.get_value("customer") }
-        }),
-        customer_address: (dialog) => ({
-            filters: { customer: dialog.get_value("customer") }
-        }),
-    },
-    "Purchase Order": {
-        contact: (dialog) => ({
-            filters: { supplier: dialog.get_value("supplier") }
-        }),
-    },
-};
-
-// 2. Monkey-patch make_quick_entry
-(function() {
-    const original = frappe.ui.form.make_quick_entry;
-
-    frappe.ui.form.make_quick_entry = function(...args) {
-        return original.apply(this, args).then((qe) => {
-            const rules = window.quick_entry_query_rules?.[qe.doctype];
-            if (!rules || !qe.dialog?.fields_dict) return qe;
-
-            const dialog = qe.dialog;
-
-            // Apply get_query rules
-            Object.keys(rules).forEach((fname) => {
-                const f = dialog.fields_dict[fname];
-                if (!f) return;
-                const rule = rules[fname];
-                f.get_query = typeof rule === "function" ? () => rule(dialog) : rule;
-            });
-
-            return qe;
-        });
-    };
-})();
-```
-
-### Register in `hooks.py`
-
-```python
-app_include_js = ["/assets/myapp/js/myapp.bundle.js"]
-```
-
-### How It Works
-
-1. User clicks "+" on a Link field → `make_quick_entry()` is called
-2. Our patch intercepts after the dialog is created
-3. We attach `get_query` functions to the specified fields
-4. When the user opens a Link field dropdown, `get_query` is called with the dialog instance
-5. `dialog.get_value("customer")` returns the current customer value
-6. Only matching records are shown
-
-### Static Filters (No Dynamic Values)
-
-```javascript
-window.quick_entry_query_rules = {
-    "Sales Order": {
-        item_code: {
-            filters: { disabled: 0, is_stock_item: 1 }
-        }
-    }
-};
-```
-
-### Clearing Dependent Fields on Change
-
-```javascript
-(function() {
-    const original = frappe.ui.form.make_quick_entry;
-
-    frappe.ui.form.make_quick_entry = function(...args) {
-        return original.apply(this, args).then((qe) => {
-            const rules = window.quick_entry_query_rules?.[qe.doctype];
-            if (!rules || !qe.dialog?.fields_dict) return qe;
-
-            const dialog = qe.dialog;
-
-            // Wrap onchange to clear dependent fields
-            const customerField = dialog.fields_dict["customer"];
-            if (customerField) {
-                const orig = customerField.df.onchange;
-                customerField.df.onchange = () => {
-                    orig && orig();
-                    dialog.set_value("contact", "");
-                    dialog.set_value("customer_address", "");
-                };
-            }
-
-            // Apply get_query rules
-            Object.keys(rules).forEach((fname) => {
-                const f = dialog.fields_dict[fname];
-                if (!f) return;
-                const rule = rules[fname];
-                f.get_query = typeof rule === "function" ? () => rule(dialog) : rule;
-            });
-
-            return qe;
-        });
-    };
-})();
-```
-
-
----
-
-## 19. Hiding the PDF Button in Print Format
-
-Frappe's print page shows "Full Page" and "PDF" buttons by default. To hide them, inject a global CSS file via `app_include_css`.
-
-**Step 1:** Create `apps/your_app/your_app/public/css/desk.css`
-
-**Step 2:** Register it in `hooks.py`:
-
-```python
-app_include_css = ["assets/your_app/css/desk.css"]
-```
-
-**Step 3:** Add the CSS rules:
-
-```css
-/* Hide the "Try the new Print Designer" message */
-#page-print .custom-actions .inner-page-message {
-    display: none !important;
-}
-
-/* Hide Full Page and PDF buttons */
-#page-print .custom-actions button:nth-of-type(1),
-#page-print .custom-actions button:nth-of-type(2) {
-    display: none !important;
-}
-
-/* Hide from dropdown on small screens */
-#page-print .dropdown-menu .user-action:has([data-label="Full%20Page"]),
-#page-print .dropdown-menu .user-action:has([data-label="PDF"]) {
-    display: none !important;
-}
-```
-
-This is a CSS-only approach — no JavaScript needed. The buttons are hidden globally for all users on that app.
-
----
-
-## 20. Removing the "New" / "Add" Button from List View
+## 17. Removing the "New" / "Add" Button from List View
 
 To prevent users from creating records directly from a DocType's list view (e.g., when records should only be created from another DocType):
 
 **Create `your_doctype_list.js`** in the DocType's folder:
 
 ```javascript
-// apps/your_app/your_app/doctype/your_doctype/your_doctype_list.js
+// apps/your_app/your_app/your_module/doctype/your_doctype/your_doctype_list.js
 
 frappe.listview_settings["Your Doctype"] = {
     onload(listview) {
-        listview.can_create = false;
+        listview.can_create = false;              // keeps it away on later refreshes
+        listview.page.clear_primary_action();     // removes the button already drawn
     }
 };
 ```
 
-- `can_create = false` removes the "Add" button from the UI
-- This is UI-only — it does **not** restrict API or script creation
-- To fully restrict creation, also update Role Permissions or add server-side validation in `validate()`
+- This is UI-only — it does **not** restrict creation through the API or from scripts
+- To really prevent creation, remove the Create permission in Role Permissions, or reject it in the controller's `validate()`
 
 ---
 
-## 21. Preventing Auto-Save After File Attachment
+## 18. Preventing Auto-Save After File Attachment
 
-By default, Frappe auto-saves the document when an `Attach` field is updated. This is triggered inside `frappe/public/js/frappe/form/controls/attach.js`. If you have multiple attach fields, this causes multiple unwanted saves.
+By default, Frappe saves the document as soon as a file is uploaded into an `Attach` field (see `on_upload_complete` in `frappe/public/js/frappe/form/controls/attach.js`). With several attach fields this causes several saves.
 
-**Fix using monkey patching** — extend the class and comment out the save calls:
+This is a JavaScript monkey patch (Chapter 24 explains the trade-offs). Patch the one method on the prototype instead of redefining the class: subclasses such as `ControlAttachImage` then inherit the change, and you do not have to copy any other core code.
 
-**Step 1:** Create `apps/your_app/your_app/public/js/attach.js`
-
-**Step 2:** Register in `hooks.py`:
-
-```python
-app_include_js = ["/assets/your_app/js/attach.js"]
-```
-
-**Step 3:** Override the class:
+**Step 1:** Add this to a file that is part of your app bundle:
 
 ```javascript
-// apps/your_app/public/js/attach.js
-
-frappe.ui.form.ControlAttach = class ControlAttach extends frappe.ui.form.ControlAttach {
-    clear_attachment() {
-        let me = this;
-        if (this.frm) {
-            me.parse_validate_and_set_in_model(null);
-            me.refresh();
-            me.frm.attachments.remove_attachment_by_filename(me.value, async () => {
-                await me.parse_validate_and_set_in_model(null);
-                me.refresh();
-                // Auto-save removed: me.frm.doc.docstatus == 1 ? me.frm.save("Update") : me.frm.save();
-            });
-        } else {
-            this.dataurl = null;
-            this.fileobj = null;
-            this.set_input(null);
-            this.parse_validate_and_set_in_model(null);
-            this.refresh();
-        }
+// Replaces ControlAttach.on_upload_complete (checked against Frappe v14 and v15).
+// The only difference from core: the document is not saved automatically.
+frappe.ui.form.ControlAttach.prototype.on_upload_complete = async function (attachment) {
+    if (this.frm) {
+        await this.parse_validate_and_set_in_model(attachment.file_url);
+        this.frm.attachments.update_attachment(attachment);
     }
-
-    async on_upload_complete(attachment) {
-        if (this.frm) {
-            await this.parse_validate_and_set_in_model(attachment.file_url);
-            this.frm.attachments.update_attachment(attachment);
-            // Auto-save removed: this.frm.doc.docstatus == 1 ? this.frm.save("Update") : this.frm.save();
-        }
-        this.set_value(attachment.file_url);
-    }
-};
-
-// Also extend ControlAttachImage so it inherits from our patched version
-frappe.ui.form.ControlAttachImage = class ControlAttachImage extends frappe.ui.form.ControlAttach {
-    make_input() {
-        super.make_input();
-        let $file_link = this.$value.find(".attached-file-link");
-        $file_link.popover({
-            trigger: "hover",
-            placement: "top",
-            content: () => `<div><img src="${this.get_value()}" width="150px" style="object-fit:contain;"/></div>`,
-            html: true,
-        });
-    }
-    set_upload_options() {
-        super.set_upload_options();
-        this.upload_options.restrictions.allowed_file_types = ["image/*"];
-    }
+    this.set_value(attachment.file_url);
 };
 ```
 
-**Why extend `ControlAttachImage` too?** It inherits from `ControlAttach` — if you don't re-extend it from your patched version, it will still use the original auto-save behavior.
+**Step 2:** `bench build --app your_app`, then reload.
+
+The form now shows "Not Saved" after an upload and the user saves once. This patch applies to every Attach field on the site. Because it replaces a core method, compare it with `attach.js` after every Frappe upgrade.
+
+---
+
+## Best Practices
+
+1. **Call shared logic as plain functions** — `frm.trigger("x")` only runs handlers registered under the name `x`; triggering a name nobody registered silently does nothing
+2. **Always check `frm.doc.docstatus`** before showing action buttons
+3. **Use `frappe.xcall()` for async/await** instead of nested callbacks
+4. **Never call `frm.set_value()` unconditionally in `refresh`**
+5. **Use `locals[cdt][cdn]`** to access child row data in child table events
+6. **Never use `cur_frm` inside form event handlers** — use the `frm` parameter
+7. **Make `refresh` code repeatable** — remove what you added last time before adding it again
+8. **Escape document values** (`frappe.utils.escape_html`) before inserting them into HTML
+9. **Client-side checks are for convenience only** — repeat every rule on the server
+
+---
+
+## Exercises
+
+**Exercise 30.1 — Confirmation that really blocks.**
+Starting state: a submittable DocType whose form script has `before_submit(frm) { return frappe.confirm("Sure?"); }`; the document is submitted whatever the user answers.
+Acceptance criteria:
+- Answering "No" leaves the document in Draft.
+- Answering "Yes" submits it.
+- The same rule is also enforced on the server, so submitting through the API without the confirmation still applies whatever condition you chose.
+
+**Exercise 30.2 — Child table totals.**
+Starting state: a parent DocType with a child table (`qty`, `rate`, `amount`) and a read-only `total` field; no client script.
+Acceptance criteria:
+- Changing `qty` or `rate` updates the row's `amount` and the parent's `total` immediately.
+- Deleting a row updates `total`.
+- Opening an existing document does not mark it as "Not Saved".
+
+**Exercise 30.3 — Quick Entry with a dependent filter.**
+Starting state: a DocType with Quick Entry enabled and two Link fields where the second should be filtered by the first; in the full form this already works through `set_query`.
+Acceptance criteria:
+- The filter also works in the Quick Entry dialog opened from a Link field on a different DocType's form.
+- Changing the first field clears the second.
+- No code was added to the DocType's own form script to achieve this.

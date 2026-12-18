@@ -1,1347 +1,223 @@
-# Chapter 41: Mobile Development - Building Mobile-First ERPNext Applications
+# Chapter 41: Mobile Development
 
-## 🎯 Learning Objectives
+## Learning Objectives
 
-By the end of this chapter, you will master:
-- **Building** mobile-responsive ERPNext interfaces
-- **Developing** native mobile apps with Frappe API
-- **Implementing** Progressive Web Apps (PWAs) for ERPNext
-- **Optimizing** performance for mobile devices
-- **Securing** mobile applications with proper authentication
-- **Handling** offline synchronization for mobile scenarios
-- **Designing** mobile-first user interfaces
-- **Integrating** device-specific features (camera, GPS, notifications)
+By the end of this chapter you will be able to:
 
-## 📚 Chapter Topics
+- Decide whether you need a mobile app at all, or whether Desk on a phone is enough
+- Authenticate a mobile client against Frappe correctly
+- Read, create and upload from a mobile client through the REST API
+- Add the server-side pieces a mobile client needs: CORS and purpose-built endpoints
 
-### 41.1 Mobile-First Design Principles
+Endpoints and behaviour were checked against Frappe `version-15`; they also apply to v14.
 
-**Understanding Mobile ERPNext Development**
+## 41.1 What Frappe already gives you
 
-Mobile access to ERP systems is no longer optional - it's essential for modern business operations. Field workers, executives, and customers expect to access ERP data from their mobile devices.
+- **Desk is responsive.** Forms, lists and reports work in a phone browser without any work from you. For occasional mobile use by office staff this is often enough.
+- **Every DocType has a REST API.** `/api/resource/<DocType>` supports list, read, create, update and delete, and enforces the same permissions as Desk.
+- **Any whitelisted Python function is an endpoint** at `/api/method/<dotted.path>`.
+- **Three ways to authenticate:** session cookie, API key and secret, and OAuth 2 bearer tokens (Frappe is an OAuth 2 provider).
+- **Portal pages and custom single-page apps** can be served from your own app (see the SPA section in Chapter 35).
 
-> **📊 Visual Reference**: See ERPNext architecture diagram in `resources/diagrams/erpnext_architecture.md` for understanding how mobile clients connect to the system.
+Build a separate mobile client only when you need something these do not give: a task-focused screen for field staff, device features such as the camera, or work that must continue without a connection.
 
-#### Mobile Development Approaches
+| Approach | Good for | Cost |
+| --- | --- | --- |
+| Desk in the mobile browser | Occasional use, full functionality | None |
+| Web app / PWA served from your Frappe app | A few focused screens, same login as Desk | Front-end build; offline support is your own work |
+| Native or cross-platform app | Heavy daily field use, camera, background location | Separate codebase, app-store releases, token handling |
 
-```python
-# Mobile development approaches for ERPNext
-class MobileDevelopmentApproaches:
-    """Different approaches to mobile ERPNext development"""
-    
-    APPROACHES = {
-        'responsive_web': {
-            'description': 'Responsive web interface that works on mobile browsers',
-            'pros': ['Single codebase', 'Easy maintenance', 'No app store approval'],
-            'cons': ['Limited device features', 'Internet dependency', 'Performance limitations'],
-            'use_case': 'Occasional mobile access, simple operations'
-        },
-        'pwa': {
-            'description': 'Progressive Web App with offline capabilities',
-            'pros': ['Offline support', 'App-like experience', 'Push notifications'],
-            'cons': ['Limited device integration', 'Browser compatibility'],
-            'use_case': 'Regular mobile access with offline requirements'
-        },
-        'hybrid_app': {
-            'description': 'Hybrid app using web technologies in native wrapper',
-            'pros': ['Device integration', 'App store distribution', 'Single codebase'],
-            'cons': ['Performance overhead', 'Limited native features'],
-            'use_case': 'Frequent mobile access with moderate device features'
-        },
-        'native_app': {
-            'description': 'Native mobile app using Frappe API',
-            'pros': ['Best performance', 'Full device integration', 'Best UX'],
-            'cons': ['Platform-specific code', 'Higher maintenance', 'App store approval'],
-            'use_case': 'Heavy mobile usage with full device features'
-        }
-    }
-    
-    def recommend_approach(self, requirements):
-        """Recommend best approach based on requirements"""
-        
-        score = {}
-        for approach, config in self.APPROACHES.items():
-            score[approach] = self._score_approach(approach, config, requirements)
-        
-        return max(score, key=score.get)
-    
-    def _score_approach(self, approach, config, requirements):
-        """Score approach against requirements"""
-        
-        score = 0
-        
-        # Offline requirement
-        if requirements.get('offline_support'):
-            if approach in ['pwa', 'native_app']:
-                score += 3
-            elif approach == 'hybrid_app':
-                score += 2
-        
-        # Device features
-        if requirements.get('device_features'):
-            if approach == 'native_app':
-                score += 3
-            elif approach == 'hybrid_app':
-                score += 2
-        
-        # Performance requirements
-        if requirements.get('high_performance'):
-            if approach == 'native_app':
-                score += 3
-            elif approach in ['hybrid_app', 'pwa']:
-                score += 2
-        
-        # Development resources
-        if requirements.get('limited_resources'):
-            if approach in ['responsive_web', 'pwa']:
-                score += 3
-            elif approach == 'hybrid_app':
-                score += 2
-        
-        # Maintenance preference
-        if requirements.get('easy_maintenance'):
-            if approach in ['responsive_web', 'pwa']:
-                score += 3
-            elif approach == 'hybrid_app':
-                score += 2
-        
-        return score
+## 41.2 Authentication
+
+### Session cookie (web apps on the same site)
+
+```http
+POST /api/method/login
+Content-Type: application/json
+
+{"usr": "user@example.com", "pwd": "the-password"}
 ```
 
-#### Responsive Design Patterns
+On success the response body is `{"message": "Logged In", "home_page": "...", "full_name": "..."}` and the session id is set in the `sid` cookie. The response does **not** contain API keys. A browser sends the cookie back automatically; this is the right choice for a web app or PWA served from the same site.
 
-```python
-# Responsive design patterns for ERPNext
-class ResponsiveDesignPatterns:
-    """Responsive design patterns for mobile ERPNext interfaces"""
-    
-    def __init__(self):
-        self.breakpoints = {
-            'mobile': {'max_width': 767, 'orientation': 'portrait'},
-            'tablet': {'min_width': 768, 'max_width': 1023},
-            'desktop': {'min_width': 1024}
-        }
-        self.touch_targets = {
-            'minimum': 44,  # iOS recommendation
-            'comfortable': 48  # Material Design recommendation
-        }
-    
-    def create_responsive_layout(self, layout_config):
-        """Create responsive layout configuration"""
-        
-        return {
-            'grid_system': {
-                'mobile': 'single_column',
-                'tablet': 'two_column',
-                'desktop': 'three_column'
-            },
-            'navigation': {
-                'mobile': 'bottom_navigation',
-                'tablet': 'side_navigation',
-                'desktop': 'top_navigation'
-            },
-            'form_layouts': {
-                'mobile': 'stacked_fields',
-                'tablet': 'two_column_fields',
-                'desktop': 'horizontal_fields'
-            },
-            'data_tables': {
-                'mobile': 'card_layout',
-                'tablet': 'compact_table',
-                'desktop': 'full_table'
-            }
-        }
-    
-    def generate_mobile_css(self):
-        """Generate mobile-optimized CSS"""
-        
-        return """
-        /* Mobile-first responsive styles */
-        @media (max-width: 767px) {
-            .container {
-                padding: 10px;
-                max-width: 100%;
-            }
-            
-            .form-layout {
-                flex-direction: column;
-            }
-            
-            .form-field {
-                width: 100%;
-                margin-bottom: 15px;
-            }
-            
-            .data-table {
-                display: none; /* Hide complex tables on mobile */
-            }
-            
-            .mobile-card {
-                display: block;
-                border: 1px solid #ddd;
-                border-radius: 8px;
-                padding: 15px;
-                margin-bottom: 10px;
-            }
-            
-            .button {
-                min-height: 44px; /* Touch target size */
-                width: 100%;
-                margin-bottom: 10px;
-            }
-            
-            .navigation {
-                position: fixed;
-                bottom: 0;
-                left: 0;
-                right: 0;
-                background: #fff;
-                border-top: 1px solid #ddd;
-                display: flex;
-                justify-content: space-around;
-                z-index: 1000;
-            }
-            
-            .nav-item {
-                flex: 1;
-                text-align: center;
-                padding: 10px 5px;
-                min-height: 44px;
-            }
-        }
-        
-        /* Tablet styles */
-        @media (min-width: 768px) and (max-width: 1023px) {
-            .form-layout {
-                display: grid;
-                grid-template-columns: 1fr 1fr;
-                gap: 20px;
-            }
-            
-            .data-table {
-                display: table; /* Show tables on tablet */
-            }
-            
-            .navigation {
-                position: static;
-                display: block;
-            }
-        }
-        
-        /* Desktop styles */
-        @media (min-width: 1024px) {
-            .container {
-                max-width: 1200px;
-                margin: 0 auto;
-            }
-            
-            .form-layout {
-                grid-template-columns: repeat(3, 1fr);
-            }
-        }
-        """
+### API key and secret (server-to-server, internal tools)
+
+A System Manager generates a key pair for a user on the User form (*API Access > Generate Keys*). The client then sends:
+
+```http
+Authorization: token <api_key>:<api_secret>
 ```
 
-### 41.2 Progressive Web App (PWA) Development
+The secret is shown once and gives the full rights of that user until it is regenerated. It suits integrations and devices you control. It is a poor fit for an app distributed to many users, because each user's long-lived secret would have to be typed into or delivered to their phone.
 
-**Building Offline-Capable Mobile ERP**
+### OAuth 2 (apps distributed to users)
 
-Progressive Web Apps provide the best balance between web accessibility and native app capabilities for ERPNext applications.
+Create an **OAuth Client** in Desk with the app's redirect URI. The app opens the authorization URL in the system browser, the user logs in and approves, and the app exchanges the returned code for tokens:
 
-#### PWA Configuration
+- Authorize: `/api/method/frappe.integrations.oauth2.authorize`
+- Token: `/api/method/frappe.integrations.oauth2.get_token`
+- Revoke: `/api/method/frappe.integrations.oauth2.revoke_token`
 
-```python
-# PWA setup for ERPNext
-class PWASetup:
-    """Progressive Web App setup for ERPNext"""
-    
-    def __init__(self):
-        self.app_config = {
-            'name': 'ERPNext Mobile',
-            'short_name': 'ERPNext',
-            'description': 'Mobile ERPNext Application',
-            'theme_color': '#1a73e8',
-            'background_color': '#ffffff',
-            'display': 'standalone',
-            'orientation': 'portrait-primary',
-            'start_url': '/app',
-            'scope': '/',
-            'icons': self._generate_icon_config()
-        }
-    
-    def create_service_worker(self):
-        """Create service worker for offline functionality"""
-        
-        return """
-        // ERPNext PWA Service Worker
-        const CACHE_NAME = 'erpnext-mobile-v1';
-        const urlsToCache = [
-            '/',
-            '/app',
-            '/assets/css/erpnext.css',
-            '/assets/js/erpnext.js',
-            '/assets/icons/icon-192.png',
-            '/assets/icons/icon-512.png'
-        ];
-        
-        // Install event - cache essential files
-        self.addEventListener('install', event => {
-            event.waitUntil(
-                caches.open(CACHE_NAME)
-                    .then(cache => {
-                        return cache.addAll(urlsToCache);
-                    })
-            );
-        });
-        
-        // Fetch event - serve cached content when offline
-        self.addEventListener('fetch', event => {
-            event.respondWith(
-                caches.match(event.request)
-                    .then(response => {
-                        // Return cached version or fetch from network
-                        return response || fetch(event.request);
-                    })
-                    .catch(() => {
-                        // Return offline page if both fail
-                        return caches.match('/offline.html');
-                    })
-            );
-        });
-        
-        // Sync event - handle background sync
-        self.addEventListener('sync', event => {
-            if (event.tag === 'background-sync') {
-                event.waitUntil(syncOfflineData());
-            }
-        });
-        
-        // Background sync function
-        function syncOfflineData() {
-            return getOfflineData()
-                .then(data => {
-                    return fetch('/api/method/sync_offline_data', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-Frappe-CSRF-Token': getCSRFToken()
-                        },
-                        body: JSON.stringify(data)
-                    });
-                })
-                .then(response => response.json())
-                .then(result => {
-                    if (result.status === 'success') {
-                        clearOfflineData();
-                    }
-                });
-        }
-        """
-    
-    def create_manifest(self):
-        """Create PWA manifest"""
-        
-        manifest = {
-            "name": self.app_config['name'],
-            "short_name": self.app_config['short_name'],
-            "description": self.app_config['description'],
-            "theme_color": self.app_config['theme_color'],
-            "background_color": self.app_config['background_color'],
-            "display": self.app_config['display'],
-            "orientation": self.app_config['orientation'],
-            "start_url": self.app_config['start_url'],
-            "scope": self.app_config['scope'],
-            "icons": self.app_config['icons']
-        }
-        
-        return json.dumps(manifest, indent=2)
-    
-    def _generate_icon_config(self):
-        """Generate icon configuration for different sizes"""
-        
-        return [
-            {
-                "src": "/assets/icons/icon-72.png",
-                "sizes": "72x72",
-                "type": "image/png"
-            },
-            {
-                "src": "/assets/icons/icon-96.png",
-                "sizes": "96x96",
-                "type": "image/png"
-            },
-            {
-                "src": "/assets/icons/icon-128.png",
-                "sizes": "128x128",
-                "type": "image/png"
-            },
-            {
-                "src": "/assets/icons/icon-144.png",
-                "sizes": "144x144",
-                "type": "image/png"
-            },
-            {
-                "src": "/assets/icons/icon-152.png",
-                "sizes": "152x152",
-                "type": "image/png"
-            },
-            {
-                "src": "/assets/icons/icon-192.png",
-                "sizes": "192x192",
-                "type": "image/png",
-                "purpose": "any maskable"
-            },
-            {
-                "src": "/assets/icons/icon-384.png",
-                "sizes": "384x384",
-                "type": "image/png"
-            },
-            {
-                "src": "/assets/icons/icon-512.png",
-                "sizes": "512x512",
-                "type": "image/png",
-                "purpose": "any maskable"
-            }
-        ]
-```
+Requests then carry `Authorization: Bearer <access_token>`. The user's password never passes through your app, and access can be revoked per client.
 
-#### Offline Data Management
+### Storing credentials on the device
+
+Keep tokens in the platform's secure storage (iOS Keychain, Android Keystore) through your framework's secure-storage library. Do not put tokens or API secrets in plain key-value storage such as React Native's `AsyncStorage`, and never embed a shared API secret in the app bundle.
+
+## 41.3 A small API client
+
+This client works in a browser, in React Native and in Node, because it only uses `fetch`. Pass it the value of the `Authorization` header you obtained in 41.2.
 
 ```javascript
-// Offline data management for PWA
-class OfflineDataManager {
-    constructor() {
-        this.dbName = 'ERPNextOffline';
-        this.dbVersion = 1;
-        this.db = null;
-        this.initDB();
+export class FrappeClient {
+    constructor(baseURL, authorization) {
+        this.baseURL = baseURL.replace(/\/$/, "");
+        this.authorization = authorization; // "Bearer <token>" or "token <key>:<secret>"
     }
-    
-    async initDB() {
-        return new Promise((resolve, reject) => {
-            const request = indexedDB.open(this.dbName, this.dbVersion);
-            
-            request.onerror = () => reject(request.error);
-            request.onsuccess = () => {
-                this.db = request.result;
-                resolve();
-            };
-            
-            request.onupgradeneeded = (event) => {
-                const db = event.target.result;
-                
-                // Create object stores for different data types
-                if (!db.objectStoreNames.contains('sales_orders')) {
-                    db.createObjectStore('sales_orders', { keyPath: 'id' });
-                }
-                
-                if (!db.objectStoreNames.contains('customers')) {
-                    db.createObjectStore('customers', { keyPath: 'id' });
-                }
-                
-                if (!db.objectStoreNames.contains('items')) {
-                    db.createObjectStore('items', { keyPath: 'id' });
-                }
-                
-                if (!db.objectStoreNames.contains('pending_actions')) {
-                    db.createObjectStore('pending_actions', { keyPath: 'id', autoIncrement: true });
-                }
-            };
-        });
-    }
-    
-    async saveOfflineData(storeName, data) {
-        const transaction = this.db.transaction([storeName], 'readwrite');
-        const store = transaction.objectStore(storeName);
-        
-        return new Promise((resolve, reject) => {
-            transaction.oncomplete = () => resolve();
-            transaction.onerror = () => reject(transaction.error);
-            
-            if (Array.isArray(data)) {
-                data.forEach(item => store.put(item));
-            } else {
-                store.put(data);
-            }
-        });
-    }
-    
-    async getOfflineData(storeName, id = null) {
-        const transaction = this.db.transaction([storeName], 'readonly');
-        const store = transaction.objectStore(storeName);
-        
-        return new Promise((resolve, reject) => {
-            transaction.onerror = () => reject(transaction.error);
-            
-            if (id) {
-                const request = store.get(id);
-                request.onsuccess = () => resolve(request.result);
-            } else {
-                const request = store.getAll();
-                request.onsuccess = () => resolve(request.result);
-            }
-        });
-    }
-    
-    async syncPendingActions() {
-        const pendingActions = await this.getOfflineData('pending_actions');
-        
-        for (const action of pendingActions) {
-            try {
-                await this.executeAction(action);
-                await this.removePendingAction(action.id);
-            } catch (error) {
-                console.error('Failed to sync action:', action, error);
-            }
+
+    async request(path, { method = "GET", params, body } = {}) {
+        const url = new URL(this.baseURL + path);
+        for (const [key, value] of Object.entries(params || {})) {
+            url.searchParams.set(key, typeof value === "string" ? value : JSON.stringify(value));
         }
-    }
-    
-    async executeAction(action) {
-        const response = await fetch('/api/method/' + action.method, {
-            method: 'POST',
+
+        const response = await fetch(url.toString(), {
+            method,
             headers: {
-                'Content-Type': 'application/json',
-                'X-Frappe-CSRF-Token': getCSRFToken()
+                Accept: "application/json",
+                Authorization: this.authorization,
+                ...(body ? { "Content-Type": "application/json" } : {}),
             },
-            body: JSON.stringify(action.data)
+            body: body ? JSON.stringify(body) : undefined,
         });
-        
+
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw new Error(`${method} ${path} failed with HTTP ${response.status}`);
         }
-        
-        return await response.json();
+        return response.json();
     }
-    
-    async removePendingAction(id) {
-        const transaction = this.db.transaction(['pending_actions'], 'readwrite');
-        const store = transaction.objectStore('pending_actions');
-        
-        return new Promise((resolve, reject) => {
-            const request = store.delete(id);
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
+
+    async getList(doctype, { fields = ["name"], filters = [], limit = 20, start = 0 } = {}) {
+        const result = await this.request(`/api/resource/${encodeURIComponent(doctype)}`, {
+            params: { fields, filters, limit_page_length: limit, limit_start: start },
         });
+        return result.data;
     }
-}
 
-// Usage example
-const offlineManager = new OfflineDataManager();
-
-// Save sales order offline
-async function saveSalesOrderOffline(orderData) {
-    const order = {
-        id: orderData.name,
-        data: orderData,
-        timestamp: new Date().toISOString(),
-        synced: false
-    };
-    
-    await offlineManager.saveOfflineData('sales_orders', order);
-    
-    // Add to pending actions for sync
-    await offlineManager.saveOfflineData('pending_actions', {
-        type: 'create_sales_order',
-        method: 'frappe.client.insert',
-        data: orderData,
-        timestamp: new Date().toISOString()
-    });
-}
-
-// Sync when online
-window.addEventListener('online', () => {
-    offlineManager.syncPendingActions();
-});
-```
-
-### 41.3 Native Mobile App Development
-
-**Building Native Mobile Apps with Frappe API**
-
-Native mobile apps provide the best performance and user experience for ERPNext applications that require heavy mobile usage.
-
-#### React Native Integration
-
-```javascript
-// React Native ERPNext client
-import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, Button, FlatList, Alert } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ERPNextAPI } from './services/erpnext-api';
-
-const ERPNextMobileApp = () => {
-    const [user, setUser] = useState(null);
-    const [salesOrders, setSalesOrders] = useState([]);
-    const [loading, setLoading] = useState(false);
-    const [offlineMode, setOfflineMode] = useState(false);
-    
-    useEffect(() => {
-        initializeApp();
-    }, []);
-    
-    const initializeApp = async () => {
-        try {
-            // Check for stored credentials
-            const storedUser = await AsyncStorage.getItem('user');
-            if (storedUser) {
-                setUser(JSON.parse(storedUser));
-                await loadSalesOrders();
-            }
-        } catch (error) {
-            console.error('App initialization error:', error);
-        }
-    };
-    
-    const login = async (email, password) => {
-        try {
-            setLoading(true);
-            const response = await ERPNextAPI.login(email, password);
-            
-            if (response.message === 'Logged In') {
-                const userData = {
-                    email: email,
-                    api_key: response.api_key,
-                    api_secret: response.api_secret
-                };
-                
-                await AsyncStorage.setItem('user', JSON.stringify(userData));
-                setUser(userData);
-                await loadSalesOrders();
-            } else {
-                Alert.alert('Login Failed', response.message);
-            }
-        } catch (error) {
-            Alert.alert('Error', 'Network error. Please try again.');
-        } finally {
-            setLoading(false);
-        }
-    };
-    
-    const loadSalesOrders = async () => {
-        try {
-            setLoading(true);
-            const orders = await ERPNextAPI.getSalesOrders();
-            setSalesOrders(orders);
-            
-            // Cache orders for offline access
-            await AsyncStorage.setItem('cached_orders', JSON.stringify(orders));
-        } catch (error) {
-            setOfflineMode(true);
-            
-            // Load cached orders if available
-            const cachedOrders = await AsyncStorage.getItem('cached_orders');
-            if (cachedOrders) {
-                setSalesOrders(JSON.parse(cachedOrders));
-            }
-        } finally {
-            setLoading(false);
-        }
-    };
-    
-    const createSalesOrder = async (orderData) => {
-        try {
-            setLoading(true);
-            const order = await ERPNextAPI.createSalesOrder(orderData);
-            
-            // Add to local state
-            setSalesOrders([order, ...salesOrders]);
-            
-            Alert.alert('Success', 'Sales Order created successfully');
-        } catch (error) {
-            Alert.alert('Error', 'Failed to create Sales Order');
-        } finally {
-            setLoading(false);
-        }
-    };
-    
-    const renderSalesOrder = ({ item }) => (
-        <View style={styles.orderCard}>
-            <Text style={styles.orderTitle}>{item.customer}</Text>
-            <Text style={styles.orderDate}>{item.transaction_date}</Text>
-            <Text style={styles.orderAmount}>${item.grand_total}</Text>
-            <Text style={[
-                styles.orderStatus,
-                { color: item.status === 'Submitted' ? '#28a745' : '#6c757d' }
-            ]}>
-                {item.status}
-            </Text>
-        </View>
-    );
-    
-    if (user) {
-        return (
-            <View style={styles.container}>
-                <View style={styles.header}>
-                    <Text style={styles.headerTitle}>Sales Orders</Text>
-                    <Button
-                        title="Create Order"
-                        onPress={() => navigation.navigate('CreateOrder')}
-                        style={styles.createButton}
-                    />
-                </View>
-                
-                {loading ? (
-                    <Text style={styles.loadingText}>Loading...</Text>
-                ) : (
-                    <FlatList
-                        data={salesOrders}
-                        renderItem={renderSalesOrder}
-                        keyExtractor={item => item.name}
-                        refreshing={loading}
-                        onRefresh={loadSalesOrders}
-                    />
-                )}
-                
-                {offlineMode && (
-                    <View style={styles.offlineBanner}>
-                        <Text style={styles.offlineText}>
-                            Offline Mode - Showing cached data
-                        </Text>
-                    </View>
-                )}
-            </View>
+    async getDoc(doctype, name) {
+        const result = await this.request(
+            `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`
         );
+        return result.data;
     }
-    
-    return (
-        <View style={styles.container}>
-            <Text style={styles.title}>ERPNext Mobile</Text>
-            <TextInput
-                style={styles.input}
-                placeholder="Email"
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-            />
-            <TextInput
-                style={styles.input}
-                placeholder="Password"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-            />
-            <Button
-                title={loading ? "Logging in..." : "Login"}
-                onPress={() => login(email, password)}
-                disabled={loading}
-                style={styles.loginButton}
-            />
-        </View>
-    );
-};
 
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        padding: 20,
-        backgroundColor: '#f5f5f5'
-    },
-    title: {
-        fontSize: 24,
-        fontWeight: 'bold',
-        textAlign: 'center',
-        marginBottom: 30
-    },
-    input: {
-        height: 40,
-        borderColor: '#ddd',
-        borderWidth: 1,
-        borderRadius: 5,
-        marginBottom: 15,
-        paddingHorizontal: 10
-    },
-    loginButton: {
-        backgroundColor: '#1a73e8',
-        padding: 10,
-        borderRadius: 5
-    },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 20,
-        padding: 10
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontWeight: 'bold'
-    },
-    createButton: {
-        backgroundColor: '#28a745'
-    },
-    orderCard: {
-        backgroundColor: '#fff',
-        padding: 15,
-        marginBottom: 10,
-        borderRadius: 8,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 4,
-        elevation: 3
-    },
-    orderTitle: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        marginBottom: 5
-    },
-    orderDate: {
-        fontSize: 14,
-        color: '#666',
-        marginBottom: 5
-    },
-    orderAmount: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: '#1a73e8'
-    },
-    orderStatus: {
-        fontSize: 14,
-        fontWeight: 'bold'
-    },
-    loadingText: {
-        textAlign: 'center',
-        fontSize: 16,
-        color: '#666'
-    },
-    offlineBanner: {
-        backgroundColor: '#fff3cd',
-        padding: 10,
-        marginBottom: 10
-    },
-    offlineText: {
-        color: '#856404',
-        textAlign: 'center',
-        fontWeight: 'bold'
+    async createDoc(doctype, doc) {
+        const result = await this.request(`/api/resource/${encodeURIComponent(doctype)}`, {
+            method: "POST",
+            body: doc,
+        });
+        return result.data;
     }
-});
 
-export default ERPNextMobileApp;
-```
+    async call(method, args = {}) {
+        const result = await this.request(`/api/method/${method}`, { method: "POST", body: args });
+        return result.message;
+    }
 
-#### ERPNext API Service
+    // `file` is a File/Blob in a browser, or { uri, name, type } in React Native
+    async uploadFile(file, { doctype, docname, fieldname, isPrivate = true } = {}) {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("is_private", isPrivate ? "1" : "0");
+        if (doctype) form.append("doctype", doctype);
+        if (docname) form.append("docname", docname);
+        if (fieldname) form.append("fieldname", fieldname);
 
-```javascript
-// ERPNext API service for mobile apps
-class ERPNextAPI {
-    constructor() {
-        this.baseURL = 'https://your-erpnext-site.com';
-        this.apiKey = null;
-        this.apiSecret = null;
-    }
-    
-    async login(email, password) {
-        const response = await fetch(`${this.baseURL}/api/method/login`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                usr: email,
-                pwd: password
-            })
-        });
-        
-        const data = await response.json();
-        
-        if (data.message === 'Logged In') {
-            this.apiKey = data.api_key;
-            this.apiSecret = data.api_secret;
-        }
-        
-        return data;
-    }
-    
-    async getSalesOrders() {
-        const response = await fetch(`${this.baseURL}/api/resource/Sales Order`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `token ${this.apiKey}:${this.apiSecret}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        return data.data || [];
-    }
-    
-    async createSalesOrder(orderData) {
-        const response = await fetch(`${this.baseURL}/api/resource/Sales Order`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `token ${this.apiKey}:${this.apiSecret}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(orderData)
-        });
-        
-        const data = await response.json();
-        return data.data;
-    }
-    
-    async getCustomers() {
-        const response = await fetch(`${this.baseURL}/api/resource/Customer`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `token ${this.apiKey}:${this.apiSecret}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        return data.data || [];
-    }
-    
-    async getItems() {
-        const response = await fetch(`${this.baseURL}/api/resource/Item`, {
-            method: 'GET',
-            headers: {
-                'Authorization': `token ${this.apiKey}:${this.apiSecret}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        const data = await response.json();
-        return data.data || [];
-    }
-    
-    async uploadImage(imageUri, docname, fieldname) {
-        const formData = new FormData();
-        formData.append('file', {
-            uri: imageUri,
-            type: 'image/jpeg',
-            name: 'photo.jpg'
-        });
-        formData.append('docname', docname);
-        formData.append('fieldname', fieldname);
-        
+        // Do not set Content-Type here: fetch adds the multipart boundary itself.
         const response = await fetch(`${this.baseURL}/api/method/upload_file`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `token ${this.apiKey}:${this.apiSecret}`,
-                'Content-Type': 'multipart/form-data'
-            },
-            body: formData
+            method: "POST",
+            headers: { Authorization: this.authorization },
+            body: form,
         });
-        
-        const data = await response.json();
-        return data;
-    }
-    
-    async syncOfflineData(data) {
-        const response = await fetch(`${this.baseURL}/api/method/sync_mobile_data`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `token ${this.apiKey}:${this.apiSecret}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(data)
-        });
-        
-        return await response.json();
+        if (!response.ok) {
+            throw new Error(`Upload failed with HTTP ${response.status}`);
+        }
+        return (await response.json()).message;
     }
 }
-
-export default new ERPNextAPI();
 ```
 
-### 41.4 Device Feature Integration
-
-**Camera, GPS, and Native Features**
+Usage:
 
 ```javascript
-// Device feature integration
-class DeviceFeatures {
-    constructor() {
-        this.hasCamera = false;
-        this.hasGPS = false;
-        this.hasNotifications = false;
-        this.initializeFeatures();
-    }
-    
-    async initializeFeatures() {
-        // Check camera availability
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-            this.hasCamera = true;
-            stream.getTracks().forEach(track => track.stop());
-        } catch (error) {
-            this.hasCamera = false;
-        }
-        
-        // Check GPS availability
-        if ('geolocation' in navigator) {
-            this.hasGPS = true;
-        }
-        
-        // Check notification availability
-        if ('Notification' in window) {
-            this.hasNotifications = true;
-            await this.requestNotificationPermission();
-        }
-    }
-    
-    async requestNotificationPermission() {
-        if ('Notification' in window && Notification.permission === 'default') {
-            const permission = await Notification.requestPermission();
-            return permission === 'granted';
-        }
-        return Notification.permission === 'granted';
-    }
-    
-    async capturePhoto() {
-        if (!this.hasCamera) {
-            throw new Error('Camera not available');
-        }
-        
-        return new Promise((resolve, reject) => {
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.accept = 'image/*';
-            input.capture = 'camera';
-            
-            input.onchange = (event) => {
-                const file = event.target.files[0];
-                resolve(file);
-            };
-            
-            input.onerror = () => reject(new Error('Camera access denied'));
-            
-            input.click();
-        });
-    }
-    
-    async getCurrentLocation() {
-        if (!this.hasGPS) {
-            throw new Error('GPS not available');
-        }
-        
-        return new Promise((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    resolve({
-                        latitude: position.coords.latitude,
-                        longitude: position.coords.longitude,
-                        accuracy: position.coords.accuracy
-                    });
-                },
-                (error) => reject(error),
-                {
-                    enableHighAccuracy: true,
-                    timeout: 10000,
-                    maximumAge: 300000
-                }
-            );
-        });
-    }
-    
-    showNotification(title, body, data = {}) {
-        if (!this.hasNotifications) {
-            console.log('Notifications not available');
-            return;
-        }
-        
-        if ('serviceWorker' in navigator && 'PushManager' in window) {
-            // Use service worker for PWA
-            navigator.serviceWorker.ready.then(registration => {
-                registration.showNotification(title, {
-                    body: body,
-                    icon: '/assets/icons/icon-192.png',
-                    tag: 'erpnext-notification',
-                    data: data
-                });
-            });
-        } else {
-            // Fallback to browser notifications
-            new Notification(title, {
-                body: body,
-                icon: '/assets/icons/icon-192.png',
-                tag: 'erpnext-notification',
-                data: data
-            });
-        }
-    }
-}
+const client = new FrappeClient("https://erp.example.com", `Bearer ${accessToken}`);
 
-// Usage in ERPNext mobile app
-const deviceFeatures = new DeviceFeatures();
-
-// Capture photo for item
-async function captureItemImage(itemCode) {
-    try {
-        const photo = await deviceFeatures.capturePhoto();
-        
-        // Upload to ERPNext
-        const result = await ERPNextAPI.uploadImage(
-            photo.uri,
-            `Item-${itemCode}`,
-            'image'
-        );
-        
-        if (result.message === 'File uploaded') {
-            Alert.alert('Success', 'Item image uploaded successfully');
-        }
-    } catch (error) {
-        Alert.alert('Error', 'Failed to capture photo');
-    }
-}
-
-// Get location for delivery
-async function getDeliveryLocation() {
-    try {
-        const location = await deviceFeatures.getCurrentLocation();
-        
-        // Update delivery address with GPS coordinates
-        await ERPNextAPI.updateDeliveryLocation({
-            latitude: location.latitude,
-            longitude: location.longitude,
-            accuracy: location.accuracy
-        });
-        
-        return location;
-    } catch (error) {
-        Alert.alert('Error', 'Unable to get location');
-    }
-}
-
-// Show notification for new sales order
-function showSalesOrderNotification(order) {
-    deviceFeatures.showNotification(
-        'New Sales Order',
-        `Order ${order.name} from ${order.customer}`,
-        {
-            orderId: order.name,
-            customer: order.customer,
-            amount: order.grand_total
-        }
-    );
-}
+const orders = await client.getList("Sales Order", {
+    fields: ["name", "customer", "transaction_date", "grand_total", "status"],
+    filters: [["docstatus", "=", 1]],
+    limit: 20,
+});
 ```
 
-### 41.5 Mobile Performance Optimization
+Things that follow from how the REST API works:
 
-**Optimizing for Mobile Devices**
+- A list returns only `name` unless you ask for `fields`, and 20 rows unless you set `limit_page_length`.
+- Permissions are those of the authenticated user. An HTTP 403 means the user may not do that, not that the client is broken.
+- Creating a document through `/api/resource` runs the same validation as Desk; show the server's error message to the user instead of a generic one.
+
+## 41.4 Server-side pieces
+
+### CORS
+
+A native app is not subject to browser CORS rules. A web app served from a **different origin** than the Frappe site is. Allow that origin in the site config:
+
+```bash
+bench --site erp.example.com set-config allow_cors "https://app.example.com"
+```
+
+Use `"*"` only for public, unauthenticated data.
+
+### Purpose-built endpoints
+
+A mobile screen often needs data from several DocTypes. One whitelisted method that returns exactly what the screen needs saves round trips and battery, and keeps business rules on the server:
 
 ```python
-# Mobile performance optimization
-class MobilePerformanceOptimization:
-    """Performance optimization for mobile ERPNext applications"""
-    
-    def __init__(self):
-        self.optimization_strategies = {
-            'image_optimization': self.optimize_images(),
-            'code_splitting': self.implement_code_splitting(),
-            'caching': self.setup_mobile_caching(),
-            'network_optimization': self.optimize_network_requests()
-        }
-    
-    def optimize_images(self):
-        """Optimize images for mobile"""
-        
-        return {
-            'image_formats': {
-                'webp': 'Modern format with better compression',
-                'avif': 'Next-gen format with best compression',
-                'fallback': 'JPEG for compatibility'
-            },
-            'responsive_images': {
-                'srcset': 'Multiple resolutions for different devices',
-                'lazy_loading': 'Load images as needed',
-                'compression': 'Optimize file size without quality loss'
-            },
-            'cdn_integration': {
-                'provider': 'CloudFlare or AWS CloudFront',
-                'cache_headers': 'Long-term caching for static assets',
-                'compression': 'Automatic optimization'
-            }
-        }
-    
-    def implement_code_splitting(self):
-        """Implement code splitting for better loading"""
-        
-        return {
-            'bundle_strategy': {
-                'vendor_bundle': 'Separate vendor libraries',
-                'common_bundle': 'Shared code across pages',
-                'page_bundles': 'Page-specific code',
-                'lazy_loading': 'Load code on demand'
-            },
-            'optimization_techniques': {
-                'tree_shaking': 'Remove unused code',
-                'minification': 'Minify JavaScript and CSS',
-                'compression': 'Gzip compression',
-                'brotli_compression': 'Better compression ratio'
-            }
-        }
-    
-    def setup_mobile_caching(self):
-        """Setup caching for mobile performance"""
-        
-        return {
-            'browser_cache': {
-                'static_assets': '1 year cache for images, CSS, JS',
-                'api_responses': '5 minutes cache for API data',
-                'service_worker': 'Offline caching for PWA'
-            },
-            'application_cache': {
-                'user_data': 'Cache user preferences and settings',
-                'master_data': 'Cache items, customers, suppliers',
-                'recent_data': 'Cache recently accessed data'
-            },
-            'cdn_cache': {
-                'edge_caching': 'Cache at CDN edge locations',
-                'geo_distribution': 'Serve from nearest location',
-                'cache_invalidation': 'Smart cache invalidation'
-            }
-        }
-    
-    def optimize_network_requests(self):
-        """Optimize network requests for mobile"""
-        
-        return {
-            'request_optimization': {
-                'batch_requests': 'Combine multiple API calls',
-                'request_deduplication': 'Avoid duplicate requests',
-                'compression': 'Use gzip/deflate compression',
-                'http2': 'Use HTTP/2 multiplexing'
-            },
-            'data_optimization': {
-                'pagination': 'Load data in pages',
-                'field_selection': 'Request only needed fields',
-                'filtering': 'Apply server-side filters',
-                'delta_sync': 'Sync only changed data'
-            },
-            'offline_support': {
-                'offline_storage': 'IndexedDB for offline data',
-                'sync_queue': 'Queue actions for background sync',
-                'conflict_resolution': 'Handle sync conflicts'
-            }
-        }
+import frappe
+
+
+@frappe.whitelist(methods=["GET"])
+def my_open_orders():
+    """Open Sales Orders the current user is allowed to see."""
+    return frappe.get_list(
+        "Sales Order",
+        filters={"docstatus": 1, "status": ["in", ["To Deliver and Bill", "To Deliver"]]},
+        fields=["name", "customer", "delivery_date", "grand_total"],
+        order_by="delivery_date asc",
+        limit_page_length=50,
+    )
 ```
 
-### 41.6 Mobile Security Considerations
+`frappe.get_list` applies the caller's permissions; `frappe.get_all` would not.
 
-**Security for Mobile Applications**
+## 41.5 Offline work
 
-```python
-# Mobile security implementation
-class MobileSecurity:
-    """Security considerations for mobile ERPNext applications"""
-    
-    def __init__(self):
-        self.security_measures = {
-            'authentication': self.setup_mobile_auth(),
-            'data_protection': self.implement_data_protection(),
-            'network_security': self.setup_network_security(),
-            'device_security': self.setup_device_security()
-        }
-    
-    def setup_mobile_auth(self):
-        """Setup mobile authentication"""
-        
-        return {
-            'biometric_auth': {
-                'fingerprint': 'Use device fingerprint sensor',
-                'face_id': 'Use device face recognition',
-                'fallback': 'Password-based authentication'
-            },
-            'token_management': {
-                'refresh_tokens': 'Automatic token refresh',
-                'token_storage': 'Secure token storage',
-                'session_timeout': 'Configurable session timeout'
-            },
-            'multi_factor': {
-                'sms_verification': 'SMS code verification',
-                'email_verification': 'Email code verification',
-                'authenticator_app': 'TOTP support'
-            }
-        }
-    
-    def implement_data_protection(self):
-        """Implement data protection measures"""
-        
-        return {
-            'encryption': {
-                'data_at_rest': 'AES-256 encryption',
-                'data_in_transit': 'TLS 1.3',
-                'key_management': 'Secure key rotation'
-            },
-            'secure_storage': {
-                'ios_keychain': 'Use iOS Keychain',
-                'android_keystore': 'Use Android Keystore',
-                'sensitive_data': 'Encrypt sensitive information'
-            },
-            'data_minimization': {
-                'collect_only_needed': 'Minimize data collection',
-                'automatic_cleanup': 'Clear old data',
-                'user_control': 'User data control'
-            }
-        }
-    
-    def setup_network_security(self):
-        """Setup network security measures"""
-        
-        return {
-            'certificate_pinning': {
-                'ssl_pinning': 'Pin server certificates',
-                'certificate_validation': 'Strict certificate validation',
-                'fallback_handling': 'Handle certificate changes'
-            },
-            'api_security': {
-                'rate_limiting': 'Prevent API abuse',
-                'request_signing': 'Sign API requests',
-                'timestamp_validation': 'Prevent replay attacks'
-            },
-            'data_integrity': {
-                'checksum_validation': 'Verify data integrity',
-                'tamper_detection': 'Detect data tampering',
-                'audit_logging': 'Log all access'
-            }
-        }
-```
+Frappe has no built-in offline synchronisation. If the app must work without a connection, you design it:
 
-## 🎯 Chapter Summary
+- Keep a local queue of actions the user took while offline, each with a client-generated unique id.
+- When the connection returns, send them in order to a whitelisted method that is **idempotent**: it stores the client id on the created document (a unique custom field) and returns the existing document if that id was already processed. This makes retries safe.
+- Decide per DocType what happens when the server copy changed in the meantime. For most business documents the safe rule is to reject the stale update and show the user the current version.
+- Cache reference data (items, customers) read-only, and refresh it using `modified` as a filter to fetch only what changed.
 
-### Key Takeaways
+Keep the offline scope small. Every DocType you allow offline edits on adds conflict cases you must test.
 
-1. **Mobile-First Design is Essential**
-   - Design for touch interfaces and small screens
-   - Implement responsive layouts that work on all devices
-   - Consider offline usage scenarios
-   - Optimize for mobile performance constraints
+## Summary
 
-2. **Choose the Right Approach**
-   - Responsive web for simple mobile access
-   - PWA for moderate mobile usage with offline needs
-   - Hybrid apps for frequent mobile usage
-   - Native apps for heavy mobile usage with device features
+- Start with Desk on mobile and the REST API; add a custom client only for a clear need.
+- `/api/method/login` gives a session cookie, not API keys. Use OAuth 2 for apps handed to users, and store tokens in secure storage.
+- Put business rules in whitelisted server methods that use `frappe.get_list` and permission checks, so every client gets the same behaviour.
 
-3. **Performance is Critical**
-   - Optimize images and assets for mobile
-   - Implement code splitting and lazy loading
-   - Use caching strategies effectively
-   - Minimize network requests
+## Exercises
 
-4. **Security Cannot Be Compromised**
-   - Implement secure authentication methods
-   - Protect data at rest and in transit
-   - Use secure storage for sensitive information
-   - Implement proper session management
-
-### Implementation Checklist
-
-- [ ] **Mobile Strategy**: Choose appropriate mobile development approach
-- [ ] **Responsive Design**: Implement mobile-first responsive layouts
-- [ ] **Offline Support**: Add offline capabilities for PWA/native apps
-- [ ] **Performance Optimization**: Optimize assets and network requests
-- [ ] **Device Integration**: Implement camera, GPS, and notification features
-- [ ] **Security**: Implement proper authentication and data protection
-- [ ] **Testing**: Test on various mobile devices and network conditions
-- [ ] **Deployment**: Set up app store deployment and updates
-
-**Remember**: Mobile users have different expectations and constraints than desktop users. Design specifically for their needs and context.
-
----
-
-**Next Chapter**: Advanced Topics and Future Trends
+1. **Starting state:** a site with ERPNext and a user with the Sales User role and an API key pair. **Task:** with `curl` or the client above, list the user's five most recent Sales Orders with customer and grand total. **Done when:** the request returns HTTP 200 with those fields, and the same request with a wrong secret returns HTTP 401.
+2. **Starting state:** the `my_open_orders` method above in your app. **Task:** call it as two users with different User Permissions on Company. **Done when:** each user receives only their own company's orders without any change to the method.
+3. **Starting state:** a custom DocType `Site Visit` with a unique `client_id` field. **Task:** write a whitelisted `submit_visit` method that is idempotent on `client_id`. **Done when:** calling it twice with the same payload creates exactly one document and both calls return its name.

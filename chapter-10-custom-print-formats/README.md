@@ -2,2561 +2,205 @@
 
 ## 🎯 Learning Objectives
 
-By the end of this chapter, you will master:
+By the end of this chapter, you will know:
 
-- **How** Frappe's print format engine processes templates and renders documents
-- **Why** different template formats have specific performance characteristics
-- **When** to use HTML templates vs Jinja2 vs custom formats
-- **How** print format caching and optimization work internally
-- **Advanced patterns** for building high-performance print formats
-- **Performance optimization** techniques for complex template rendering
-- **Custom Jinja filters** for advanced template transformations
-- **Template inheritance** and modular design patterns
+- **How** Frappe renders a Print Format (print view → Jinja → wkhtmltopdf)
+- **When** to use the Print Format Builder and when to write a custom Jinja format
+- **How** to write a custom HTML/Jinja print format that survives PDF conversion
+- **How** to generate and attach a PDF from server-side code, with permission checks
+- **How** to add custom Jinja filters and methods through the `jinja` hook
 
 ## 📚 Chapter Topics
 
-### 10.1 Understanding the Print Format Engine Architecture
+### 10.1 How Frappe Renders a Print Format
 
-**The Template Processing Pipeline**
+A print request (`/printview`, the **Print** button, or `frappe.get_print()`) goes through `frappe/www/printview.py`:
 
-Frappe's print format engine is a sophisticated system that handles template parsing, data processing, caching, and rendering. Understanding its internal architecture is crucial for building high-performance, scalable print formats.
+1. The document is loaded and **print permission is checked** (`validate_print_permission` requires `read` or `print` permission on the document). For submittable DocTypes, drafts and cancelled documents are refused unless *Print Settings → Allow Print for Draft / Cancelled* is enabled.
+2. The Print Format's template is compiled with Frappe's **sandboxed** Jinja environment (`frappe.get_jenv()`, a `SandboxedEnvironment` subclass).
+3. The template is rendered with this context:
 
-#### How Print Formats Are Processed
+| Variable | Content |
+|----------|---------|
+| `doc` | The document being printed |
+| `meta` | The DocType meta |
+| `layout` | Section/column layout (used by builder-made formats) |
+| `letter_head` | Rendered HTML of the Letter Head (already rendered with `doc`) |
+| `footer` | Footer HTML of the Letter Head |
+| `no_letterhead` | Truthy when the user unticked "Letter Head" |
+| `print_settings` | The Print Settings document |
 
-```python
-# Simplified version of Frappe's print format processing engine
-class PrintFormatProcessor:
-    def __init__(self, print_format_name, doc_name):
-        self.print_format_name = print_format_name
-        self.doc_name = doc_name
-        self.print_format_config = None
-        self.template_engine = TemplateEngine()
-        self.data_processor = PrintDataProcessor()
-        self.cache_manager = PrintFormatCacheManager()
-        self.performance_monitor = PrintFormatPerformanceMonitor()
-        self.renderer = PrintRenderer()
-        self.jinja_filters = CustomJinjaFilters()
-        
-        # Load print format configuration
-        self.load_print_format_config()
-    
-    def load_print_format_config(self):
-        """Load print format configuration from database"""
-        self.print_format_config = frappe.get_doc('Print Format', self.print_format_name)
-        
-        if not self.print_format_config:
-            raise PrintFormatException(f"Print Format {self.print_format_name} not found")
-        
-        # Parse print format configuration
-        self.parse_print_format_config()
-    
-    def parse_print_format_config(self):
-        """Parse print format configuration into internal format"""
-        self.config = {
-            'doctype': self.print_format_config.doc_type,
-            'module': self.print_format_config.module,
-            'template': self.print_format_config.html or self.build_default_template(),
-            'css': self.print_format_config.css or self.get_default_css(),
-            'font_size': self.print_format_config.font_size or 14,
-            'page_size': self.print_format_config.page_size or 'A4',
-            'orientation': self.print_format_config.orientation or 'Portrait',
-            'margin_top': self.print_format_config.margin_top or 15,
-            'margin_bottom': self.print_format_config.margin_bottom or 15,
-            'margin_left': self.print_format_config.margin_left or 15,
-            'margin_right': self.print_format_config.margin_right or 15,
-            'line_height': self.print_format_config.line_height or 1.5,
-            'format_type': self.print_format_config.format_type or 'Jinja',
-            'raw_printing': self.print_format_config.raw_printing or 0
-        }
-    
-    def build_default_template(self):
-        """Build default template for print format"""
-        doctype = self.config['doctype']
-        
-        # Get DocType meta
-        meta = frappe.get_meta(doctype)
-        
-        # Build template with standard fields
-        template = f"""
-        <div class="print-format">
-            <div class="print-header">
-                <h2>{{{{ doc.name }}}}</h2>
-                <div class="print-meta">
-                    <p>Date: {{{{ doc.creation }}}}</p>
-                    <p>Status: {{{{ doc.status }}}}</p>
-                </div>
-            </div>
-            <div class="print-body">
-        """
-        
-        # Add fields to template
-        for field in meta.get('fields', []):
-            if field.fieldtype not in ['Section Break', 'Column Break', 'Tab Break'] and field.in_list_view:
-                template += f"""
-                <div class="print-field">
-                    <label>{field.label}:</label>
-                    <span>{{{{ doc.{field.fieldname} or '' }}}}</span>
-                </div>
-                """
-        
-        template += """
-            </div>
-            <div class="print-footer">
-                <p>Generated by Frappe</p>
-            </div>
-        </div>
-        """
-        
-        return template
-    
-    def get_default_css(self):
-        """Get default CSS for print format"""
-        return """
-        .print-format {
-            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-            font-size: 12px;
-            line-height: 1.4;
-            color: #333;
-        }
-        
-        .print-header {
-            border-bottom: 2px solid #333;
-            padding-bottom: 10px;
-            margin-bottom: 20px;
-        }
-        
-        .print-header h2 {
-            margin: 0;
-            font-size: 18px;
-            font-weight: bold;
-        }
-        
-        .print-meta {
-            margin-top: 5px;
-            font-size: 11px;
-            color: #666;
-        }
-        
-        .print-body {
-            margin-bottom: 20px;
-        }
-        
-        .print-field {
-            margin-bottom: 8px;
-            display: flex;
-        }
-        
-        .print-field label {
-            font-weight: bold;
-            width: 150px;
-            margin-right: 10px;
-        }
-        
-        .print-field span {
-            flex: 1;
-        }
-        
-        .print-footer {
-            border-top: 1px solid #ccc;
-            padding-top: 10px;
-            font-size: 10px;
-            color: #999;
-            text-align: center;
-        }
-        
-        @media print {
-            .print-format {
-                margin: 0;
-                padding: 0;
-            }
-            
-            .no-print {
-                display: none !important;
-            }
-        }
-        """
-    
-    def generate_print_format(self, filters=None, lang=None):
-        """Generate print format with performance monitoring"""
-        start_time = time.time()
-        
-        try:
-            # Generate cache key
-            cache_key = self.generate_cache_key(filters, lang)
-            
-            # Try to get from cache
-            cached_result = self.cache_manager.get_cached_format(cache_key)
-            if cached_result:
-                return cached_result
-            
-            # Load document data
-            doc_data = self.data_processor.load_document_data(
-                self.config['doctype'], 
-                self.doc_name, 
-                filters
-            )
-            
-            # Process template
-            processed_template = self.template_engine.process_template(
-                self.config['template'], 
-                doc_data, 
-                self.config['format_type']
-            )
-            
-            # Apply CSS
-            styled_template = self.apply_css(processed_template)
-            
-            # Generate final HTML
-            final_html = self.renderer.render_html(styled_template, self.config)
-            
-            # Cache result
-            self.cache_manager.cache_format(cache_key, final_html)
-            
-            # Track performance
-            processing_time = time.time() - start_time
-            self.performance_monitor.track_format_generation(
-                self.print_format_name, 
-                processing_time, 
-                len(final_html)
-            )
-            
-            return final_html
-            
-        except Exception as e:
-            processing_time = time.time() - start_time
-            self.performance_monitor.track_format_error(
-                self.print_format_name, 
-                processing_time, 
-                str(e)
-            )
-            raise PrintFormatException(f"Print format generation failed: {str(e)}")
-    
-    def apply_css(self, html_content):
-        """Apply CSS to HTML content"""
-        # Create complete HTML document
-        complete_html = f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <title>{self.print_format_name}</title>
-            <style>
-                {self.config['css']}
-            </style>
-        </head>
-        <body>
-            {html_content}
-        </body>
-        </html>
-        """
-        
-        return complete_html
-    
-    def generate_cache_key(self, filters, lang):
-        """Generate cache key for print format"""
-        cache_components = [
-            self.print_format_name,
-            self.doc_name,
-            json.dumps(filters or {}, sort_keys=True),
-            lang or frappe.session.lang,
-            str(frappe.session.user)
-        ]
-        
-        cache_string = '|'.join(cache_components)
-        return f"print_format:{hashlib.md5(cache_string.encode()).hexdigest()}"
-    
-    def export_to_pdf(self, html_content, output_path=None):
-        """Export print format to PDF"""
-        try:
-            import weasyprint
-            
-            # Configure WeasyPrint
-            css = weasyprint.CSS(string=self.config['css'])
-            
-            # Create HTML document
-            html_doc = weasyprint.HTML(string=html_content)
-            
-            # Generate PDF
-            pdf_bytes = html_doc.write_pdf(stylesheets=[css])
-            
-            if output_path:
-                with open(output_path, 'wb') as f:
-                    f.write(pdf_bytes)
-                return output_path
-            else:
-                return pdf_bytes
-                
-        except ImportError:
-            # Fallback to wkhtmltopdf
-            return self.export_to_pdf_wkhtmltopdf(html_content, output_path)
-    
-    def export_to_pdf_wkhtmltopdf(self, html_content, output_path=None):
-        """Export to PDF using wkhtmltopdf"""
-        import subprocess
-        import tempfile
-        import os
-        
-        # Create temporary HTML file
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.html', delete=False) as f:
-            f.write(html_content)
-            html_path = f.name
-        
-        try:
-            # Generate PDF using wkhtmltopdf
-            if output_path:
-                cmd = [
-                    'wkhtmltopdf',
-                    '--page-size', self.config['page_size'],
-                    '--orientation', self.config['orientation'].lower(),
-                    '--margin-top', str(self.config['margin_top']),
-                    '--margin-bottom', str(self.config['margin_bottom']),
-                    '--margin-left', str(self.config['margin_left']),
-                    '--margin-right', str(self.config['margin_right']),
-                    html_path,
-                    output_path
-                ]
-            else:
-                # Generate to temporary file
-                with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as f:
-                    output_path = f.name
-                
-                cmd = [
-                    'wkhtmltopdf',
-                    '--page-size', self.config['page_size'],
-                    '--orientation', self.config['orientation'].lower(),
-                    '--margin-top', str(self.config['margin_top']),
-                    '--margin-bottom', str(self.config['margin_bottom']),
-                    '--margin-left', str(self.config['margin_left']),
-                    '--margin-right', str(self.config['margin_right']),
-                    html_path,
-                    output_path
-                ]
-            
-            # Execute command
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            
-            if result.returncode != 0:
-                raise PrintFormatException(f"PDF generation failed: {result.stderr}")
-            
-            # Read PDF content
-            with open(output_path, 'rb') as f:
-                pdf_content = f.read()
-            
-            return pdf_content
-            
-        finally:
-            # Clean up temporary files
-            try:
-                os.unlink(html_path)
-                if output_path and os.path.exists(output_path):
-                    os.unlink(output_path)
-            except:
-                pass
+4. For PDF output the resulting HTML is passed to `frappe.utils.pdf.get_pdf()`, which calls **wkhtmltopdf** (through `pdfkit`).
 
-# Print format exception class
-class PrintFormatException(Exception):
-    pass
+**Kinds of Print Format**
+
+The `Print Format` DocType decides what is rendered:
+
+| Kind | Fields | Use it for |
+|------|--------|-----------|
+| Builder format | `custom_format = 0` (layout stored in `format_data`) | Rearranging/hiding standard fields without code |
+| Custom Jinja format | `custom_format = 1`, `print_format_type = "Jinja"`, template in `html`, styles in `css` | Full control of the layout — the subject of this chapter |
+| Custom JS format | `custom_format = 1`, `print_format_type = "JS"` | Client-side (microtemplate) formats |
+| Raw printing | `raw_printing = 1`, template in `raw_commands` | Label/receipt printers that take raw commands |
+
+To ship a format with your app, enable developer mode, set **Standard = Yes** and pick your app's **Module**: Frappe then exports the Print Format as a JSON file under that module's `print_format/` folder, and it is installed with `bench migrate`.
+
+**Two facts that shape everything below**
+
+- **Autoescaping is off** in Frappe's Jinja environment. Any free-text value you print (`{{ doc.customer_name }}`, remarks, descriptions typed by users) is inserted as raw HTML. Escape plain-text fields with `|e`.
+- **wkhtmltopdf uses an old WebKit engine.** CSS Grid and modern Flexbox are not supported, and there is no "responsive" layout on paper. Use tables (or Bootstrap-3-style float columns such as `col-xs-6`) for layout, fixed units (`mm`, `pt`, `px`), and `page-break-inside: avoid` / `page-break-before: always` to control pagination.
+
+### 10.2 Building a Custom Print Format
+
+This chapter ships two working templates:
+
+- [`print_format_templates/sales_invoice.html`](print_format_templates/sales_invoice.html) — an invoice for ERPNext's **Sales Invoice**, styled by [`css/invoice_styles.css`](css/invoice_styles.css)
+- [`print_format_templates/asset_label.html`](print_format_templates/asset_label.html) — a 4×2 inch label for the **Tracked Asset** DocType of the Asset Management project
+
+**To install one:** create a new *Print Format*, choose the DocType, tick **Custom Format**, set **Print Format Type** to *Jinja*, paste the template into **HTML** and the stylesheet into **CSS**.
+
+The patterns to copy from `sales_invoice.html`:
+
+```html
+<!-- Layout with tables, not flex/grid -->
+<table class="invoice-header">
+	<tr>
+		<td style="width: 50%;">{{ doc.company|e }}</td>
+		<td style="width: 50%; text-align: right;">{{ doc.name|e }}</td>
+	</tr>
+</table>
+
+<!-- Escape free text; print the ready-made address block, not the Address link name -->
+<strong>{{ doc.customer_name|e }}</strong><br>
+{{ doc.address_display or "" }}
+
+<!-- Let Frappe format currency, dates and numbers the way the form does -->
+{% for item in doc.items %}
+<tr>
+	<td>{{ item.item_name|e }}</td>
+	<td>{{ item.get_formatted("qty", doc) }}</td>
+	<td>{{ item.get_formatted("rate", doc) }}</td>
+	<td>{{ item.get_formatted("amount", doc) }}</td>
+</tr>
+{% endfor %}
+
+{{ doc.get_formatted("grand_total") }}
+{{ doc.in_words|e }}
 ```
 
-#### Template Processing Engine
+- **`doc.get_formatted(fieldname)`** returns the value formatted according to the field type (currency symbol and precision, date format, etc.). For child rows pass the parent as the second argument — `item.get_formatted("rate", doc)` — so the row uses the parent's currency.
+- **Amount in words:** ERPNext sales and purchase documents already store it in `doc.in_words`. For your own DocTypes compute it in the controller with `frappe.utils.money_in_words(amount, currency)`.
+- **Letter Head:** the template receives the rendered Letter Head in `letter_head`. Honour the user's checkbox:
 
-```python
-# Advanced template processing engine
-class TemplateEngine:
-    def __init__(self):
-        self.jinja_env = self.setup_jinja_environment()
-        self.template_cache = {}
-        self.function_registry = self.register_template_functions()
-    
-    def setup_jinja_environment(self):
-        """Setup Jinja2 environment with custom filters"""
-        from jinja2 import Environment, FileSystemLoader
-        
-        env = Environment(
-            loader=FileSystemLoader('.'),
-            autoescape=True,
-            trim_blocks=True,
-            lstrip_blocks=True
-        )
-        
-        # Register custom filters
-        env.filters['currency'] = self.filter_currency
-        env.filters['date'] = self.filter_date
-        env.filters['datetime'] = self.filter_datetime
-        env.filters['number'] = self.filter_number
-        env.filters['percentage'] = self.filter_percentage
-        env.filters['uppercase'] = self.filter_uppercase
-        env.filters['lowercase'] = self.filter_lowercase
-        env.filters['title'] = self.filter_title
-        env.filters['truncate'] = self.filter_truncate
-        env.filters['wordwrap'] = self.filter_wordwrap
-        
-        return env
-    
-    def register_template_functions(self):
-        """Register custom template functions"""
-        return {
-            'get_doc': self.get_doc_function,
-            'get_value': self.get_value_function,
-            'get_link': self.get_link_function,
-            'format_currency': self.format_currency_function,
-            'format_date': self.format_date_function,
-            'calculate_age': self.calculate_age_function,
-            'get_image': self.get_image_function,
-            'get_barcode': self.get_barcode_function,
-            'get_qrcode': self.get_qrcode_function,
-            'sum': self.sum_function,
-            'avg': self.avg_function,
-            'count': self.count_function,
-            'min': self.min_function,
-            'max': self.max_function
-        }
-    
-    def process_template(self, template_string, data, format_type='Jinja'):
-        """Process template with specified format type"""
-        if format_type == 'Jinja':
-            return self.process_jinja_template(template_string, data)
-        elif format_type == 'HTML':
-            return self.process_html_template(template_string, data)
-        elif format_type == 'Raw':
-            return template_string
-        else:
-            raise PrintFormatException(f"Unsupported template format: {format_type}")
-    
-    def process_jinja_template(self, template_string, data):
-        """Process Jinja2 template"""
-        try:
-            # Create template
-            template = self.jinja_env.from_string(template_string)
-            
-            # Add custom functions to template context
-            context = data.copy()
-            context.update(self.function_registry)
-            
-            # Render template
-            rendered = template.render(**context)
-            
-            return rendered
-            
-        except Exception as e:
-            raise PrintFormatException(f"Jinja template processing failed: {str(e)}")
-    
-    def process_html_template(self, template_string, data):
-        """Process HTML template with simple variable replacement"""
-        try:
-            # Simple variable replacement
-            rendered = template_string
-            
-            # Replace variables in format {{variable}}
-            import re
-            
-            # Find all variables
-            variables = re.findall(r'\{\{([^}]+)\}\}', rendered)
-            
-            for var in variables:
-                # Clean variable name
-                clean_var = var.strip()
-                
-                # Get value from data
-                value = self.get_nested_value(data, clean_var)
-                
-                # Format value
-                formatted_value = self.format_value(value)
-                
-                # Replace variable
-                rendered = rendered.replace(f'{{{{{var}}}}}', formatted_value)
-            
-            return rendered
-            
-        except Exception as e:
-            raise PrintFormatException(f"HTML template processing failed: {str(e)}")
-    
-    def get_nested_value(self, data, path):
-        """Get nested value from data using dot notation"""
-        keys = path.split('.')
-        current = data
-        
-        for key in keys:
-            if isinstance(current, dict) and key in current:
-                current = current[key]
-            elif hasattr(current, key):
-                current = getattr(current, key)
-            else:
-                return None
-        
-        return current
-    
-    def format_value(self, value):
-        """Format value for display"""
-        if value is None:
-            return ''
-        elif isinstance(value, (int, float)):
-            return str(value)
-        elif isinstance(value, datetime.date):
-            return value.strftime('%Y-%m-%d')
-        elif isinstance(value, datetime.datetime):
-            return value.strftime('%Y-%m-%d %H:%M:%S')
-        else:
-            return str(value)
-    
-    # Custom filters
-    def filter_currency(self, value, currency=None):
-        """Filter for currency formatting"""
-        try:
-            if currency is None:
-                currency = frappe.db.get_default('currency')
-            
-            return frappe.format(value, {'fieldtype': 'Currency', 'options': currency})
-        except:
-            return str(value)
-    
-    def filter_date(self, value, format_string=None):
-        """Filter for date formatting"""
-        try:
-            if format_string is None:
-                format_string = frappe.db.get_single_value('System Settings', 'date_format') or 'yyyy-mm-dd'
-            
-            if isinstance(value, str):
-                value = frappe.utils.getdate(value)
-            
-            return frappe.format(value, {'fieldtype': 'Date'})
-        except:
-            return str(value)
-    
-    def filter_datetime(self, value, format_string=None):
-        """Filter for datetime formatting"""
-        try:
-            if isinstance(value, str):
-                value = frappe.utils.get_datetime(value)
-            
-            return frappe.format(value, {'fieldtype': 'Datetime'})
-        except:
-            return str(value)
-    
-    def filter_number(self, value, decimals=None):
-        """Filter for number formatting"""
-        try:
-            if decimals is not None:
-                return f"{value:.{decimals}f}"
-            else:
-                return frappe.format(value, {'fieldtype': 'Float'})
-        except:
-            return str(value)
-    
-    def filter_percentage(self, value, decimals=1):
-        """Filter for percentage formatting"""
-        try:
-            return f"{value:.{decimals}f}%"
-        except:
-            return str(value)
-    
-    def filter_uppercase(self, value):
-        """Filter for uppercase conversion"""
-        try:
-            return str(value).upper()
-        except:
-            return str(value)
-    
-    def filter_lowercase(self, value):
-        """Filter for lowercase conversion"""
-        try:
-            return str(value).lower()
-        except:
-            return str(value)
-    
-    def filter_title(self, value):
-        """Filter for title case conversion"""
-        try:
-            return str(value).title()
-        except:
-            return str(value)
-    
-    def filter_truncate(self, value, length=50, suffix='...'):
-        """Filter for text truncation"""
-        try:
-            text = str(value)
-            if len(text) <= length:
-                return text
-            return text[:length] + suffix
-        except:
-            return str(value)
-    
-    def filter_wordwrap(self, value, width=80):
-        """Filter for word wrapping"""
-        try:
-            import textwrap
-            return textwrap.fill(str(value), width=width)
-        except:
-            return str(value)
-    
-    # Custom functions
-    def get_doc_function(self, doctype, name):
-        """Function to get document data"""
-        try:
-            doc = frappe.get_doc(doctype, name)
-            return doc.as_dict()
-        except:
-            return {}
-    
-    def get_value_function(self, doctype, name, fieldname):
-        """Function to get specific field value"""
-        try:
-            return frappe.db.get_value(doctype, name, fieldname)
-        except:
-            return None
-    
-    def get_link_function(self, doctype, name, label=None):
-        """Function to generate link"""
-        try:
-            if label is None:
-                label = name
-            
-            return f'<a href="/app/{doctype.lower().replace(' ', '-')}/{name}">{label}</a>'
-        except:
-            return name
-    
-    def format_currency_function(self, value, currency=None):
-        """Function to format currency"""
-        return self.filter_currency(value, currency)
-    
-    def format_date_function(self, value, format_string=None):
-        """Function to format date"""
-        return self.filter_date(value, format_string)
-    
-    def calculate_age_function(self, birth_date):
-        """Function to calculate age from birth date"""
-        try:
-            if isinstance(birth_date, str):
-                birth_date = frappe.utils.getdate(birth_date)
-            
-            today = frappe.utils.today()
-            age = today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
-            
-            return age
-        except:
-            return None
-    
-    def get_image_function(self, image_name, width=None, height=None):
-        """Function to get image HTML"""
-        try:
-            if not image_name:
-                return ''
-            
-            image_url = frappe.utils.get_url_to_file(image_name)
-            
-            style = ''
-            if width:
-                style += f'width:{width}px;'
-            if height:
-                style += f'height:{height}px;'
-            
-            return f'<img src="{image_url}" style="{style}" />'
-        except:
-            return ''
-    
-    def get_barcode_function(self, value, format_type='code128'):
-        """Function to generate barcode"""
-        try:
-            # This would require a barcode generation library
-            # For now, return a placeholder
-            return f'<div class="barcode" data-value="{value}" data-type="{format_type}">{value}</div>'
-        except:
-            return value
-    
-    def get_qrcode_function(self, value, size=100):
-        """Function to generate QR code"""
-        try:
-            # This would require a QR code generation library
-            # For now, return a placeholder
-            return f'<div class="qrcode" data-value="{value}" data-size="{size}">QR: {value}</div>'
-        except:
-            return value
-    
-    def sum_function(self, values):
-        """Function to calculate sum"""
-        try:
-            return sum(float(v) for v in values if v is not None)
-        except:
-            return 0
-    
-    def avg_function(self, values):
-        """Function to calculate average"""
-        try:
-            valid_values = [float(v) for v in values if v is not None]
-            return sum(valid_values) / len(valid_values) if valid_values else 0
-        except:
-            return 0
-    
-    def count_function(self, values):
-        """Function to count non-null values"""
-        try:
-            return len([v for v in values if v is not None])
-        except:
-            return 0
-    
-    def min_function(self, values):
-        """Function to find minimum value"""
-        try:
-            valid_values = [float(v) for v in values if v is not None]
-            return min(valid_values) if valid_values else None
-        except:
-            return None
-    
-    def max_function(self, values):
-        """Function to find maximum value"""
-        try:
-            valid_values = [float(v) for v in values if v is not None]
-            return max(valid_values) if valid_values else None
-        except:
-            return None
+```html
+{% if letter_head and not no_letterhead %}
+<div class="letter-head">{{ letter_head }}</div>
+{% endif %}
 ```
 
-#### Print Data Processor
+- **Images** must be reachable by wkhtmltopdf on the server: use file URLs from the site (`/files/logo.png`), not images that need a browser session.
+
+### 10.3 Server-Side PDF Generation
+
+**The simple case — an existing Print Format.** `frappe.get_print()` renders a document with a Print Format and returns HTML, or PDF bytes with `as_pdf=True`:
 
 ```python
-# Advanced print data processing
-class PrintDataProcessor:
-    def __init__(self):
-        self.field_formatters = self.register_field_formatters()
-        self.child_table_processors = self.register_child_table_processors()
-    
-    def load_document_data(self, doctype, doc_name, filters=None):
-        """Load and process document data for printing"""
-        try:
-            # Load main document
-            doc = frappe.get_doc(doctype, doc_name)
-            
-            # Convert to dictionary
-            data = doc.as_dict()
-            
-            # Apply field formatting
-            data = self.apply_field_formatting(data, doctype)
-            
-            # Process child tables
-            data = self.process_child_tables(data, doctype)
-            
-            # Add computed fields
-            data = self.add_computed_fields(data, doctype)
-            
-            # Apply filters
-            if filters:
-                data = self.apply_filters(data, filters)
-            
-            return data
-            
-        except Exception as e:
-            raise PrintFormatException(f"Failed to load document data: {str(e)}")
-    
-    def register_field_formatters(self):
-        """Register field formatters"""
-        return {
-            'Currency': self.format_currency_field,
-            'Date': self.format_date_field,
-            'Datetime': self.format_datetime_field,
-            'Time': self.format_time_field,
-            'Percent': self.format_percent_field,
-            'Int': self.format_int_field,
-            'Float': self.format_float_field,
-            'Link': self.format_link_field,
-            'Select': self.format_select_field,
-            'Check': self.format_check_field,
-            'Text Editor': self.format_text_editor_field,
-            'HTML': self.format_html_field,
-            'Image': self.format_image_field,
-            'Signature': self.format_signature_field
-        }
-    
-    def register_child_table_processors(self):
-        """Register child table processors"""
-        return {
-            'Sales Order Item': self.process_sales_order_item,
-            'Purchase Order Item': self.process_purchase_order_item,
-            'Journal Entry Account': self.process_journal_entry_account,
-            'Payment Entry Reference': self.process_payment_entry_reference,
-            'Timesheet Detail': self.process_timesheet_detail
-        }
-    
-    def apply_field_formatting(self, data, doctype):
-        """Apply field formatting to document data"""
-        meta = frappe.get_meta(doctype)
-        
-        for field in meta.get('fields', []):
-            fieldname = field.fieldname
-            fieldtype = field.fieldtype
-            
-            if fieldname in data and fieldtype in self.field_formatters:
-                formatter = self.field_formatters[fieldtype]
-                data[fieldname] = formatter(data[fieldname], field)
-        
-        return data
-    
-    def process_child_tables(self, data, doctype):
-        """Process child tables in document data"""
-        meta = frappe.get_meta(doctype)
-        child_table_fields = [f for f in meta.get('fields', []) if f.fieldtype == 'Table']
-        
-        for child_table_field in child_table_fields:
-            options = child_table_field.options
-            fieldname = child_table_field.fieldname
-            
-            if fieldname in data and data[fieldname]:
-                # Process each child table row
-                processed_rows = []
-                
-                for row in data[fieldname]:
-                    processed_row = self.process_child_table_row(row, options)
-                    processed_rows.append(processed_row)
-                
-                # Add computed fields for child table
-                processed_rows = self.add_child_table_computed_fields(processed_rows, options)
-                
-                data[fieldname] = processed_rows
-        
-        return data
-    
-    def process_child_table_row(self, row, child_doctype):
-        """Process individual child table row"""
-        # Apply field formatting
-        child_meta = frappe.get_meta(child_doctype)
-        
-        for field in child_meta.get('fields', []):
-            fieldname = field.fieldname
-            fieldtype = field.fieldtype
-            
-            if fieldname in row and fieldtype in self.field_formatters:
-                formatter = self.field_formatters[fieldtype]
-                row[fieldname] = formatter(row[fieldname], field)
-        
-        # Apply specific child table processor
-        if child_doctype in self.child_table_processors:
-            processor = self.child_table_processors[child_doctype]
-            row = processor(row)
-        
-        return row
-    
-    def add_child_table_computed_fields(self, rows, child_doctype):
-        """Add computed fields to child table"""
-        for row in rows:
-            # Add amount if not present
-            if 'amount' not in row and 'qty' in row and 'rate' in row:
-                try:
-                    qty = float(row.get('qty', 0))
-                    rate = float(row.get('rate', 0))
-                    row['amount'] = qty * rate
-                except:
-                    row['amount'] = 0
-            
-            # Add formatted amount
-            if 'amount' in row:
-                row['amount_formatted'] = frappe.format(row['amount'], {'fieldtype': 'Currency'})
-            
-            # Add row number
-            if 'idx' not in row:
-                row['idx'] = rows.index(row) + 1
-        
-        return rows
-    
-    def add_computed_fields(self, data, doctype):
-        """Add computed fields to document data"""
-        # Add document URL
-        data['doc_url'] = frappe.utils.get_url_to_form(doctype, data.get('name'))
-        
-        # Add print date
-        data['print_date'] = frappe.utils.nowdate()
-        data['print_time'] = frappe.utils.nowtime()
-        data['print_datetime'] = frappe.utils.now()
-        
-        # Add company information
-        company = frappe.db.get_value(doctype, data.get('name'), 'company')
-        if company:
-            data['company_name'] = frappe.db.get_value('Company', company, 'company_name')
-            data['company_address'] = self.get_company_address(company)
-            data['company_contact'] = self.get_company_contact(company)
-        
-        # Add user information
-        data['printed_by'] = frappe.session.user
-        data['printed_by_name'] = frappe.db.get_value('User', frappe.session.user, 'full_name')
-        
-        # Add totals for numeric fields
-        data = self.calculate_totals(data, doctype)
-        
-        return data
-    
-    def calculate_totals(self, data, doctype):
-        """Calculate totals for numeric fields"""
-        meta = frappe.get_meta(doctype)
-        
-        # Find numeric fields
-        numeric_fields = []
-        for field in meta.get('fields', []):
-            if field.fieldtype in ['Currency', 'Float', 'Int'] and field.fieldname in data:
-                numeric_fields.append(field.fieldname)
-        
-        # Calculate totals
-        for fieldname in numeric_fields:
-            if isinstance(data[fieldname], (int, float)):
-                data[f'{fieldname}_in_words'] = frappe.utils.in_words(data[fieldname])
-        
-        # Calculate child table totals
-        child_table_fields = [f for f in meta.get('fields', []) if f.fieldtype == 'Table']
-        
-        for child_table_field in child_table_fields:
-            fieldname = child_table_field.fieldname
-            
-            if fieldname in data and data[fieldname]:
-                child_data = data[fieldname]
-                
-                # Calculate sum for amount fields
-                if any('amount' in row for row in child_data):
-                    total_amount = sum(float(row.get('amount', 0)) for row in child_data)
-                    data[f'{fieldname}_total_amount'] = total_amount
-                    data[f'{fieldname}_total_amount_formatted'] = frappe.format(total_amount, {'fieldtype': 'Currency'})
-                    data[f'{fieldname}_total_amount_in_words'] = frappe.utils.in_words(total_amount)
-                
-                # Calculate sum for qty fields
-                if any('qty' in row for row in child_data):
-                    total_qty = sum(float(row.get('qty', 0)) for row in child_data)
-                    data[f'{fieldname}_total_qty'] = total_qty
-        
-        return data
-    
-    def get_company_address(self, company):
-        """Get company address"""
-        try:
-            address = frappe.db.get_value('Address', 
-                                       {'is_your_company_address': 1, 'link_name': company}, 
-                                       ['address_line1', 'address_line2', 'city', 'state', 'country', 'pincode'])
-            
-            if address:
-                address_parts = [part for part in address if part]
-                return ', '.join(address_parts)
-            
-            return ''
-            
-        except:
-            return ''
-    
-    def get_company_contact(self, company):
-        """Get company contact information"""
-        try:
-            contact = frappe.db.get_value('Contact', 
-                                        {'link_name': company}, 
-                                        ['phone', 'email', 'mobile_no'])
-            
-            if contact:
-                contact_parts = [part for part in contact if part]
-                return ', '.join(contact_parts)
-            
-            return ''
-            
-        except:
-            return ''
-    
-    def apply_filters(self, data, filters):
-        """Apply filters to document data"""
-        # This would implement field-level filtering
-        # For now, return data as is
-        return data
-    
-    # Field formatters
-    def format_currency_field(self, value, field):
-        """Format currency field"""
-        try:
-            currency = field.options or frappe.db.get_default('currency')
-            return frappe.format(value, {'fieldtype': 'Currency', 'options': currency})
-        except:
-            return value
-    
-    def format_date_field(self, value, field):
-        """Format date field"""
-        try:
-            if isinstance(value, str):
-                value = frappe.utils.getdate(value)
-            return frappe.format(value, {'fieldtype': 'Date'})
-        except:
-            return value
-    
-    def format_datetime_field(self, value, field):
-        """Format datetime field"""
-        try:
-            if isinstance(value, str):
-                value = frappe.utils.get_datetime(value)
-            return frappe.format(value, {'fieldtype': 'Datetime'})
-        except:
-            return value
-    
-    def format_time_field(self, value, field):
-        """Format time field"""
-        try:
-            return frappe.format(value, {'fieldtype': 'Time'})
-        except:
-            return value
-    
-    def format_percent_field(self, value, field):
-        """Format percent field"""
-        try:
-            return f"{float(value):.1f}%"
-        except:
-            return value
-    
-    def format_int_field(self, value, field):
-        """Format integer field"""
-        try:
-            return frappe.format(value, {'fieldtype': 'Int'})
-        except:
-            return value
-    
-    def format_float_field(self, value, field):
-        """Format float field"""
-        try:
-            return frappe.format(value, {'fieldtype': 'Float'})
-        except:
-            return value
-    
-    def format_link_field(self, value, field):
-        """Format link field"""
-        try:
-            if value:
-                # Get display name
-                display_name = frappe.db.get_value(field.options, value, field.get('label_field') or 'name')
-                return display_name or value
-            return value
-        except:
-            return value
-    
-    def format_select_field(self, value, field):
-        """Format select field"""
-        return value
-    
-    def format_check_field(self, value, field):
-        """Format check field"""
-        return 'Yes' if value else 'No'
-    
-    def format_text_editor_field(self, value, field):
-        """Format text editor field"""
-        return value
-    
-    def format_html_field(self, value, field):
-        """Format HTML field"""
-        return value
-    
-    def format_image_field(self, value, field):
-        """Format image field"""
-        try:
-            if value:
-                return frappe.utils.get_url_to_file(value)
-            return ''
-        except:
-            return ''
-    
-    def format_signature_field(self, value, field):
-        """Format signature field"""
-        try:
-            if value:
-                return frappe.utils.get_url_to_file(value)
-            return ''
-        except:
-            return ''
-    
-    # Child table processors
-    def process_sales_order_item(self, row):
-        """Process sales order item"""
-        # Add item description
-        if 'item_code' in row and 'description' not in row:
-            row['description'] = frappe.db.get_value('Item', row['item_code'], 'description')
-        
-        # Add item group
-        if 'item_code' in row and 'item_group' not in row:
-            row['item_group'] = frappe.db.get_value('Item', row['item_code'], 'item_group')
-        
-        return row
-    
-    def process_purchase_order_item(self, row):
-        """Process purchase order item"""
-        # Similar to sales order item processing
-        if 'item_code' in row and 'description' not in row:
-            row['description'] = frappe.db.get_value('Item', row['item_code'], 'description')
-        
-        return row
-    
-    def process_journal_entry_account(self, row):
-        """Process journal entry account"""
-        # Add account name
-        if 'account' in row and 'account_name' not in row:
-            row['account_name'] = frappe.db.get_value('Account', row['account'], 'account_name')
-        
-        return row
-    
-    def process_payment_entry_reference(self, row):
-        """Process payment entry reference"""
-        # Add reference document details
-        if 'reference_doctype' in row and 'reference_name' in row:
-            ref_doc = frappe.get_doc(row['reference_doctype'], row['reference_name'])
-            row['reference_document'] = ref_doc.as_dict()
-        
-        return row
-    
-    def process_timesheet_detail(self, row):
-        """Process timesheet detail"""
-        # Add activity type name
-        if 'activity_type' in row and 'activity_type_name' not in row:
-            row['activity_type_name'] = frappe.db.get_value('Activity Type', row['activity_type'], 'activity_name')
-        
-        return row
+import frappe
+
+pdf_bytes = frappe.get_print("Sales Invoice", "ACC-SINV-2025-00001", print_format="Standard", as_pdf=True)
 ```
 
-### 10.2 Building Custom Print Formats
+`frappe.attach_print(doctype, name, print_format=...)` wraps this and returns a `{"fname": ..., "fcontent": ...}` dict, ready to pass in the `attachments` list of `frappe.sendmail()`.
 
-#### Creating Advanced Custom Templates
-
-```python
-# Advanced custom print format examples
-class CustomPrintFormatBuilder:
-    def __init__(self):
-        self.template_engine = TemplateEngine()
-        self.css_generator = CSSGenerator()
-        self.layout_builder = LayoutBuilder()
-    
-    def build_invoice_print_format(self, invoice_data):
-        """Build comprehensive invoice print format"""
-        template = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <title>Invoice {{ doc.name }}</title>
-            <style>
-                {{ css }}
-            </style>
-        </head>
-        <body>
-            <div class="invoice-container">
-                <!-- Header -->
-                <div class="invoice-header">
-                    <div class="company-info">
-                        <h1>{{ doc.company_name or 'Company Name' }}</h1>
-                        <p>{{ doc.company_address }}</p>
-                        <p>{{ doc.company_contact }}</p>
-                    </div>
-                    <div class="invoice-details">
-                        <h2>INVOICE</h2>
-                        <p><strong>Invoice No:</strong> {{ doc.name }}</p>
-                        <p><strong>Date:</strong> {{ doc.print_date }}</p>
-                        <p><strong>Due Date:</strong> {{ doc.due_date }}</p>
-                    </div>
-                </div>
-                
-                <!-- Customer Information -->
-                <div class="customer-info">
-                    <div class="bill-to">
-                        <h3>Bill To:</h3>
-                        <p><strong>{{ doc.customer_name }}</strong></p>
-                        <p>{{ doc.customer_address }}</p>
-                        <p>{{ doc.customer_contact }}</p>
-                    </div>
-                    <div class="ship-to">
-                        <h3>Ship To:</h3>
-                        <p><strong>{{ doc.shipping_address_name }}</strong></p>
-                        <p>{{ doc.shipping_address }}</p>
-                    </div>
-                </div>
-                
-                <!-- Items Table -->
-                <div class="items-table">
-                    <table class="invoice-table">
-                        <thead>
-                            <tr>
-                                <th>Item Code</th>
-                                <th>Description</th>
-                                <th>Qty</th>
-                                <th>Rate</th>
-                                <th>Amount</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for item in doc.items %}
-                            <tr>
-                                <td>{{ item.item_code }}</td>
-                                <td>{{ item.description }}</td>
-                                <td class="text-right">{{ item.qty }}</td>
-                                <td class="text-right">{{ item.rate|currency }}</td>
-                                <td class="text-right">{{ item.amount|currency }}</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                        <tfoot>
-                            <tr>
-                                <td colspan="4"><strong>Subtotal:</strong></td>
-                                <td class="text-right">{{ doc.total|currency }}</td>
-                            </tr>
-                            <tr>
-                                <td colspan="4"><strong>Discount:</strong></td>
-                                <td class="text-right">{{ doc.discount_amount|currency }}</td>
-                            </tr>
-                            <tr>
-                                <td colspan="4"><strong>Tax:</strong></td>
-                                <td class="text-right">{{ doc.total_taxes_and_charges|currency }}</td>
-                            </tr>
-                            <tr class="grand-total">
-                                <td colspan="4"><strong>Grand Total:</strong></td>
-                                <td class="text-right">{{ doc.grand_total|currency }}</td>
-                            </tr>
-                        </tfoot>
-                    </table>
-                </div>
-                
-                <!-- Terms and Conditions -->
-                <div class="terms-conditions">
-                    <h3>Terms and Conditions</h3>
-                    <p>{{ doc.terms_and_conditions or 'Standard terms and conditions apply.' }}</p>
-                </div>
-                
-                <!-- Footer -->
-                <div class="invoice-footer">
-                    <div class="payment-info">
-                        <p><strong>Payment Information:</strong></p>
-                        <p>{{ doc.payment_terms }}</p>
-                    </div>
-                    <div class="signature">
-                        <p>Authorized Signature</p>
-                        <div class="signature-line"></div>
-                    </div>
-                </div>
-            </div>
-        </body>
-        </html>
-        """
-        
-        # Generate CSS
-        css = self.css_generator.generate_invoice_css()
-        
-        # Process template
-        context = {
-            'doc': invoice_data,
-            'css': css
-        }
-        
-        return self.template_engine.process_template(template, context, 'Jinja')
-    
-    def build_sales_order_print_format(self, order_data):
-        """Build comprehensive sales order print format"""
-        template = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <title>Sales Order {{ doc.name }}</title>
-            <style>
-                {{ css }}
-            </style>
-        </head>
-        <body>
-            <div class="sales-order-container">
-                <!-- Header -->
-                <div class="order-header">
-                    <div class="header-left">
-                        <h1>{{ doc.company_name }}</h1>
-                        <p>{{ doc.company_address }}</p>
-                    </div>
-                    <div class="header-right">
-                        <h2>SALES ORDER</h2>
-                        <div class="order-info">
-                            <p><strong>Order No:</strong> {{ doc.name }}</p>
-                            <p><strong>Date:</strong> {{ doc.transaction_date }}</p>
-                            <p><strong>Status:</strong> {{ doc.status }}</p>
-                        </div>
-                    </div>
-                </div>
-                
-                <!-- Customer Information -->
-                <div class="customer-section">
-                    <div class="customer-details">
-                        <h3>Customer Details</h3>
-                        <p><strong>Name:</strong> {{ doc.customer_name }}</p>
-                        <p><strong>Address:</strong> {{ doc.customer_address }}</p>
-                        <p><strong>Contact:</strong> {{ doc.contact_display }}</p>
-                        <p><strong>Territory:</strong> {{ doc.territory }}</p>
-                    </div>
-                    <div class="shipping-details">
-                        <h3>Shipping Details</h3>
-                        <p><strong>Address:</strong> {{ doc.shipping_address }}</p>
-                        <p><strong>Delivery Date:</strong> {{ doc.delivery_date }}</p>
-                        <p><strong>Shipping Method:</strong> {{ doc.shipping_method }}</p>
-                    </div>
-                </div>
-                
-                <!-- Items Grid -->
-                <div class="items-section">
-                    <h3>Order Items</h3>
-                    <table class="items-grid">
-                        <thead>
-                            <tr>
-                                <th>SNo</th>
-                                <th>Item Code</th>
-                                <th>Description</th>
-                                <th>Qty</th>
-                                <th>UoM</th>
-                                <th>Rate</th>
-                                <th>Amount</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for item in doc.items %}
-                            <tr>
-                                <td>{{ item.idx }}</td>
-                                <td>{{ item.item_code }}</td>
-                                <td>{{ item.description }}</td>
-                                <td class="text-center">{{ item.qty }}</td>
-                                <td class="text-center">{{ item.uom }}</td>
-                                <td class="text-right">{{ item.rate|currency }}</td>
-                                <td class="text-right">{{ item.amount|currency }}</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-                
-                <!-- Totals Section -->
-                <div class="totals-section">
-                    <div class="totals-left">
-                        <h3>Order Summary</h3>
-                        <p><strong>Total Items:</strong> {{ doc.items|count }}</p>
-                        <p><strong>Total Quantity:</strong> {{ doc.items_total_qty }}</p>
-                        <p><strong>Sales Person:</strong> {{ doc.sales_person_name }}</p>
-                    </div>
-                    <div class="totals-right">
-                        <table class="totals-table">
-                            <tr>
-                                <td>Subtotal:</td>
-                                <td class="text-right">{{ doc.total|currency }}</td>
-                            </tr>
-                            {% if doc.discount_amount %}
-                            <tr>
-                                <td>Discount:</td>
-                                <td class="text-right">-{{ doc.discount_amount|currency }}</td>
-                            </tr>
-                            {% endif %}
-                            {% if doc.total_taxes_and_charges %}
-                            <tr>
-                                <td>Tax:</td>
-                                <td class="text-right">{{ doc.total_taxes_and_charges|currency }}</td>
-                            </tr>
-                            {% endif %}
-                            <tr class="grand-total">
-                                <td><strong>Grand Total:</strong></td>
-                                <td class="text-right"><strong>{{ doc.grand_total|currency }}</strong></td>
-                            </tr>
-                        </table>
-                    </div>
-                </div>
-                
-                <!-- Notes Section -->
-                <div class="notes-section">
-                    <h3>Notes & Instructions</h3>
-                    <p>{{ doc.notes or 'No additional notes.' }}</p>
-                </div>
-                
-                <!-- Footer -->
-                <div class="order-footer">
-                    <div class="footer-left">
-                        <p><strong>Payment Terms:</strong> {{ doc.payment_terms_schedule }}</p>
-                        <p><strong>Delivery Terms:</strong> {{ doc.delivery_terms }}</p>
-                    </div>
-                    <div class="footer-right">
-                        <p>Generated on: {{ doc.print_datetime }}</p>
-                        <p>By: {{ doc.printed_by_name }}</p>
-                    </div>
-                </div>
-            </div>
-        </body>
-        </html>
-        """
-        
-        # Generate CSS
-        css = self.css_generator.generate_sales_order_css()
-        
-        # Process template
-        context = {
-            'doc': order_data,
-            'css': css
-        }
-        
-        return self.template_engine.process_template(template, context, 'Jinja')
-    
-    def build_purchase_order_print_format(self, order_data):
-        """Build comprehensive purchase order print format"""
-        template = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <title>Purchase Order {{ doc.name }}</title>
-            <style>
-                {{ css }}
-            </style>
-        </head>
-        <body>
-            <div class="purchase-order-container">
-                <!-- Header -->
-                <div class="po-header">
-                    <div class="company-header">
-                        <h1>{{ doc.company_name }}</h1>
-                        <p>{{ doc.company_address }}</p>
-                        <p>{{ doc.company_contact }}</p>
-                    </div>
-                    <div class="po-details">
-                        <h2>PURCHASE ORDER</h2>
-                        <div class="po-info">
-                            <p><strong>PO No:</strong> {{ doc.name }}</p>
-                            <p><strong>Date:</strong> {{ doc.transaction_date }}</p>
-                            <p><strong>Expected Date:</strong> {{ doc.schedule_date }}</p>
-                        </div>
-                    </div>
-                </div>
-                
-                <!-- Supplier Information -->
-                <div class="supplier-section">
-                    <div class="supplier-details">
-                        <h3>Supplier Details</h3>
-                        <p><strong>Name:</strong> {{ doc.supplier_name }}</p>
-                        <p><strong>Address:</strong> {{ doc.supplier_address }}</p>
-                        <p><strong>Contact:</strong> {{ doc.contact_display }}</p>
-                    </div>
-                    <div class="delivery-details">
-                        <h3>Delivery Details</h3>
-                        <p><strong>Deliver To:</strong> {{ doc.company_name }}</p>
-                        <p><strong>Address:</strong> {{ doc.shipping_address }}</p>
-                        <p><strong>Expected Date:</strong> {{ doc.schedule_date }}</p>
-                    </div>
-                </div>
-                
-                <!-- Items Table -->
-                <div class="po-items-section">
-                    <h3>Order Items</h3>
-                    <table class="po-items-table">
-                        <thead>
-                            <tr>
-                                <th>SNo</th>
-                                <th>Item Code</th>
-                                <th>Description</th>
-                                <th>Qty</th>
-                                <th>UoM</th>
-                                <th>Rate</th>
-                                <th>Amount</th>
-                                <th>Expected Date</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for item in doc.items %}
-                            <tr>
-                                <td>{{ item.idx }}</td>
-                                <td>{{ item.item_code }}</td>
-                                <td>{{ item.description }}</td>
-                                <td class="text-center">{{ item.qty }}</td>
-                                <td class="text-center">{{ item.uom }}</td>
-                                <td class="text-right">{{ item.rate|currency }}</td>
-                                <td class="text-right">{{ item.amount|currency }}</td>
-                                <td class="text-center">{{ item.schedule_date }}</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-                
-                <!-- Terms Section -->
-                <div class="terms-section">
-                    <h3>Terms & Conditions</h3>
-                    <div class="terms-grid">
-                        <div class="terms-column">
-                            <p><strong>Payment Terms:</strong></p>
-                            <p>{{ doc.payment_terms_schedule }}</p>
-                        </div>
-                        <div class="terms-column">
-                            <p><strong>Delivery Terms:</strong></p>
-                            <p>{{ doc.delivery_terms }}</p>
-                        </div>
-                    </div>
-                </div>
-                
-                <!-- Totals Section -->
-                <div class="po-totals-section">
-                    <table class="po-totals-table">
-                        <tr>
-                            <td>Subtotal:</td>
-                            <td class="text-right">{{ doc.total|currency }}</td>
-                        </tr>
-                        {% if doc.discount_amount %}
-                        <tr>
-                            <td>Discount:</td>
-                            <td class="text-right">-{{ doc.discount_amount|currency }}</td>
-                        </tr>
-                        {% endif %}
-                        {% if doc.total_taxes_and_charges %}
-                        <tr>
-                            <td>Tax:</td>
-                            <td class="text-right">{{ doc.total_taxes_and_charges|currency }}</td>
-                        </tr>
-                        {% endif %}
-                        <tr class="grand-total">
-                            <td><strong>Grand Total:</strong></td>
-                            <td class="text-right"><strong>{{ doc.grand_total|currency }}</strong></td>
-                        </tr>
-                    </table>
-                </div>
-                
-                <!-- Footer -->
-                <div class="po-footer">
-                    <div class="footer-left">
-                        <p><strong>Authorized By:</strong> ____________________</p>
-                        <p><strong>Date:</strong> ____________________</p>
-                    </div>
-                    <div class="footer-right">
-                        <p>Generated on: {{ doc.print_datetime }}</p>
-                        <p>By: {{ doc.printed_by_name }}</p>
-                    </div>
-                </div>
-            </div>
-        </body>
-        </html>
-        """
-        
-        # Generate CSS
-        css = self.css_generator.generate_purchase_order_css()
-        
-        # Process template
-        context = {
-            'doc': order_data,
-            'css': css
-        }
-        
-        return self.template_engine.process_template(template, context, 'Jinja')
-
-# CSS Generator
-class CSSGenerator:
-    def __init__(self):
-        self.base_styles = self.get_base_styles()
-    
-    def get_base_styles(self):
-        """Get base CSS styles"""
-        return """
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        
-        body {
-            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-            font-size: 12px;
-            line-height: 1.4;
-            color: #333;
-            background: #fff;
-        }
-        
-        .container {
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-        }
-        
-        .text-center {
-            text-align: center;
-        }
-        
-        .text-right {
-            text-align: right;
-        }
-        
-        .text-left {
-            text-align: left;
-        }
-        
-        .bold {
-            font-weight: bold;
-        }
-        
-        .mt-20 {
-            margin-top: 20px;
-        }
-        
-        .mb-20 {
-            margin-bottom: 20px;
-        }
-        
-        @media print {
-            body {
-                margin: 0;
-                padding: 0;
-            }
-            
-            .no-print {
-                display: none !important;
-            }
-        }
-        """
-    
-    def generate_invoice_css(self):
-        """Generate CSS for invoice print format"""
-        return self.base_styles + """
-        .invoice-container {
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-            border: 1px solid #ddd;
-        }
-        
-        .invoice-header {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-            border-bottom: 2px solid #333;
-            padding-bottom: 20px;
-        }
-        
-        .company-info h1 {
-            font-size: 24px;
-            margin-bottom: 10px;
-        }
-        
-        .company-info p {
-            margin: 5px 0;
-            color: #666;
-        }
-        
-        .invoice-details h2 {
-            font-size: 28px;
-            margin-bottom: 15px;
-            text-align: right;
-        }
-        
-        .invoice-details p {
-            margin: 5px 0;
-            text-align: right;
-        }
-        
-        .customer-info {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-        }
-        
-        .bill-to, .ship-to {
-            flex: 1;
-        }
-        
-        .bill-to {
-            margin-right: 20px;
-        }
-        
-        .customer-info h3 {
-            font-size: 16px;
-            margin-bottom: 10px;
-            color: #333;
-        }
-        
-        .customer-info p {
-            margin: 5px 0;
-        }
-        
-        .items-table {
-            margin-bottom: 30px;
-        }
-        
-        .invoice-table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        
-        .invoice-table th,
-        .invoice-table td {
-            border: 1px solid #ddd;
-            padding: 10px;
-            text-align: left;
-        }
-        
-        .invoice-table th {
-            background-color: #f5f5f5;
-            font-weight: bold;
-        }
-        
-        .invoice-table .text-right {
-            text-align: right;
-        }
-        
-        .invoice-table tfoot tr {
-            background-color: #f9f9f9;
-        }
-        
-        .invoice-table .grand-total {
-            background-color: #e8f4fd;
-            font-weight: bold;
-        }
-        
-        .terms-conditions {
-            margin-bottom: 30px;
-        }
-        
-        .terms-conditions h3 {
-            font-size: 16px;
-            margin-bottom: 10px;
-        }
-        
-        .invoice-footer {
-            display: flex;
-            justify-content: space-between;
-            margin-top: 30px;
-            border-top: 1px solid #ddd;
-            padding-top: 20px;
-        }
-        
-        .signature-line {
-            border-bottom: 1px solid #333;
-            width: 200px;
-            margin-top: 20px;
-        }
-        """
-    
-    def generate_sales_order_css(self):
-        """Generate CSS for sales order print format"""
-        return self.base_styles + """
-        .sales-order-container {
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-        }
-        
-        .order-header {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-            border-bottom: 2px solid #333;
-            padding-bottom: 20px;
-        }
-        
-        .header-left h1 {
-            font-size: 24px;
-            margin-bottom: 10px;
-        }
-        
-        .header-right h2 {
-            font-size: 28px;
-            margin-bottom: 15px;
-            text-align: right;
-        }
-        
-        .order-info p {
-            margin: 5px 0;
-            text-align: right;
-        }
-        
-        .customer-section {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-        }
-        
-        .customer-details, .shipping-details {
-            flex: 1;
-        }
-        
-        .customer-details {
-            margin-right: 20px;
-        }
-        
-        .customer-section h3 {
-            font-size: 16px;
-            margin-bottom: 10px;
-            color: #333;
-        }
-        
-        .customer-section p {
-            margin: 5px 0;
-        }
-        
-        .items-section {
-            margin-bottom: 30px;
-        }
-        
-        .items-section h3 {
-            font-size: 16px;
-            margin-bottom: 15px;
-        }
-        
-        .items-grid {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        
-        .items-grid th,
-        .items-grid td {
-            border: 1px solid #ddd;
-            padding: 8px;
-            text-align: left;
-        }
-        
-        .items-grid th {
-            background-color: #f5f5f5;
-            font-weight: bold;
-        }
-        
-        .totals-section {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-        }
-        
-        .totals-left {
-            flex: 1;
-        }
-        
-        .totals-right {
-            flex: 1;
-            text-align: right;
-        }
-        
-        .totals-table {
-            width: 300px;
-            margin-left: auto;
-        }
-        
-        .totals-table td {
-            padding: 5px 10px;
-        }
-        
-        .totals-table .grand-total {
-            border-top: 2px solid #333;
-            font-weight: bold;
-        }
-        
-        .notes-section {
-            margin-bottom: 30px;
-        }
-        
-        .notes-section h3 {
-            font-size: 16px;
-            margin-bottom: 10px;
-        }
-        
-        .order-footer {
-            display: flex;
-            justify-content: space-between;
-            margin-top: 30px;
-            border-top: 1px solid #ddd;
-            padding-top: 20px;
-            font-size: 11px;
-            color: #666;
-        }
-        """
-    
-    def generate_purchase_order_css(self):
-        """Generate CSS for purchase order print format"""
-        return self.base_styles + """
-        .purchase-order-container {
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-        }
-        
-        .po-header {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-            border-bottom: 2px solid #333;
-            padding-bottom: 20px;
-        }
-        
-        .company-header h1 {
-            font-size: 24px;
-            margin-bottom: 10px;
-        }
-        
-        .po-details h2 {
-            font-size: 28px;
-            margin-bottom: 15px;
-            text-align: right;
-        }
-        
-        .po-info p {
-            margin: 5px 0;
-            text-align: right;
-        }
-        
-        .supplier-section {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 30px;
-        }
-        
-        .supplier-details, .delivery-details {
-            flex: 1;
-        }
-        
-        .supplier-details {
-            margin-right: 20px;
-        }
-        
-        .supplier-section h3 {
-            font-size: 16px;
-            margin-bottom: 10px;
-            color: #333;
-        }
-        
-        .supplier-section p {
-            margin: 5px 0;
-        }
-        
-        .po-items-section {
-            margin-bottom: 30px;
-        }
-        
-        .po-items-section h3 {
-            font-size: 16px;
-            margin-bottom: 15px;
-        }
-        
-        .po-items-table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        
-        .po-items-table th,
-        .po-items-table td {
-            border: 1px solid #ddd;
-            padding: 8px;
-            text-align: left;
-        }
-        
-        .po-items-table th {
-            background-color: #f5f5f5;
-            font-weight: bold;
-        }
-        
-        .terms-section {
-            margin-bottom: 30px;
-        }
-        
-        .terms-section h3 {
-            font-size: 16px;
-            margin-bottom: 15px;
-        }
-        
-        .terms-grid {
-            display: flex;
-            justify-content: space-between;
-        }
-        
-        .terms-column {
-            flex: 1;
-        }
-        
-        .terms-column:first-child {
-            margin-right: 20px;
-        }
-        
-        .po-totals-section {
-            margin-bottom: 30px;
-        }
-        
-        .po-totals-table {
-            width: 300px;
-            margin-left: auto;
-        }
-        
-        .po-totals-table td {
-            padding: 5px 10px;
-        }
-        
-        .po-totals-table .grand-total {
-            border-top: 2px solid #333;
-            font-weight: bold;
-        }
-        
-        .po-footer {
-            display: flex;
-            justify-content: space-between;
-            margin-top: 30px;
-            border-top: 1px solid #ddd;
-            padding-top: 20px;
-        }
-        """
-```
-
-### 10.3 Performance Optimization for Print Formats
-
-#### Caching and Optimization Strategies
+**The custom case — your own template.** Use `frappe.render_template()` (which uses the same sandboxed environment as print formats) and pass the HTML to `frappe.utils.pdf.get_pdf()`:
 
 ```python
-# Advanced caching and optimization for print formats
-class PrintFormatCacheManager:
-    def __init__(self):
-        self.cache = frappe.cache()
-        self.cache_ttl = {
-            'template_cache': 3600,     # 1 hour
-            'css_cache': 3600,          # 1 hour
-            'document_cache': 300,     # 5 minutes
-            'generated_cache': 1800    # 30 minutes
-        }
-        self.cache_stats = {
-            'hits': 0,
-            'misses': 0,
-            'evictions': 0
-        }
-    
-    def get_cached_template(self, template_name):
-        """Get cached template"""
-        cache_key = f"print_template:{template_name}"
-        cached_template = self.cache.get(cache_key)
-        
-        if cached_template:
-            self.cache_stats['hits'] += 1
-            return cached_template
-        
-        self.cache_stats['misses'] += 1
-        return None
-    
-    def cache_template(self, template_name, template_content):
-        """Cache template content"""
-        cache_key = f"print_template:{template_name}"
-        ttl = self.cache_ttl['template_cache']
-        self.cache.set(cache_key, template_content, expires_in_sec=ttl)
-    
-    def get_cached_css(self, css_name):
-        """Get cached CSS"""
-        cache_key = f"print_css:{css_name}"
-        cached_css = self.cache.get(cache_key)
-        
-        if cached_css:
-            self.cache_stats['hits'] += 1
-            return cached_css
-        
-        self.cache_stats['misses'] += 1
-        return None
-    
-    def cache_css(self, css_name, css_content):
-        """Cache CSS content"""
-        cache_key = f"print_css:{css_name}"
-        ttl = self.cache_ttl['css_cache']
-        self.cache.set(cache_key, css_content, expires_in_sec=ttl)
-    
-    def get_cached_document(self, doctype, doc_name):
-        """Get cached document data"""
-        cache_key = f"print_document:{doctype}:{doc_name}"
-        cached_doc = self.cache.get(cache_key)
-        
-        if cached_doc:
-            self.cache_stats['hits'] += 1
-            return json.loads(cached_doc)
-        
-        self.cache_stats['misses'] += 1
-        return None
-    
-    def cache_document(self, doctype, doc_name, doc_data):
-        """Cache document data"""
-        cache_key = f"print_document:{doctype}:{doc_name}"
-        ttl = self.cache_ttl['document_cache']
-        json_data = json.dumps(doc_data, default=str)
-        self.cache.set(cache_key, json_data, expires_in_sec=ttl)
-    
-    def get_cached_format(self, format_key):
-        """Get cached generated format"""
-        cached_format = self.cache.get(format_key)
-        
-        if cached_format:
-            self.cache_stats['hits'] += 1
-            return cached_format
-        
-        self.cache_stats['misses'] += 1
-        return None
-    
-    def cache_format(self, format_key, format_content):
-        """Cache generated format"""
-        ttl = self.cache_ttl['generated_cache']
-        self.cache.set(format_key, format_content, expires_in_sec=ttl)
-    
-    def invalidate_document_cache(self, doctype, doc_name):
-        """Invalidate document cache"""
-        cache_key = f"print_document:{doctype}:{doc_name}"
-        self.cache.delete(cache_key)
-        self.cache_stats['evictions'] += 1
-    
-    def invalidate_template_cache(self, template_name):
-        """Invalidate template cache"""
-        cache_key = f"print_template:{template_name}"
-        self.cache.delete(cache_key)
-        self.cache_stats['evictions'] += 1
-    
-    def get_cache_stats(self):
-        """Get cache statistics"""
-        total_requests = self.cache_stats['hits'] + self.cache_stats['misses']
-        hit_rate = self.cache_stats['hits'] / total_requests if total_requests > 0 else 0
-        
-        return {
-            'hit_rate': hit_rate,
-            'hits': self.cache_stats['hits'],
-            'misses': self.cache_stats['misses'],
-            'evictions': self.cache_stats['evictions']
-        }
-
-# Performance monitoring
-class PrintFormatPerformanceMonitor:
-    def __init__(self):
-        self.performance_data = {}
-        self.slow_formats = []
-        self.error_log = []
-    
-    def track_format_generation(self, format_name, generation_time, output_size):
-        """Track print format generation performance"""
-        if format_name not in self.performance_data:
-            self.performance_data[format_name] = {
-                'generations': 0,
-                'total_time': 0,
-                'min_time': float('inf'),
-                'max_time': 0,
-                'avg_time': 0,
-                'total_size': 0,
-                'avg_size': 0
-            }
-        
-        stats = self.performance_data[format_name]
-        stats['generations'] += 1
-        stats['total_time'] += generation_time
-        stats['min_time'] = min(stats['min_time'], generation_time)
-        stats['max_time'] = max(stats['max_time'], generation_time)
-        stats['avg_time'] = stats['total_time'] / stats['generations']
-        stats['total_size'] += output_size
-        stats['avg_size'] = stats['total_size'] / stats['generations']
-        
-        # Track slow formats
-        if generation_time > 3.0:  # 3 seconds threshold
-            self.slow_formats.append({
-                'format': format_name,
-                'generation_time': generation_time,
-                'output_size': output_size,
-                'timestamp': frappe.utils.now()
-            })
-    
-    def track_error(self, format_name, generation_time, error_message):
-        """Track print format generation errors"""
-        self.error_log.append({
-            'format': format_name,
-            'generation_time': generation_time,
-            'error': error_message,
-            'timestamp': frappe.utils.now()
-        })
-    
-    def get_performance_report(self):
-        """Get comprehensive performance report"""
-        return {
-            'formats': self.performance_data,
-            'slow_formats': self.slow_formats,
-            'errors': self.error_log,
-            'summary': self.generate_summary()
-        }
-    
-    def generate_summary(self):
-        """Generate performance summary"""
-        if not self.performance_data:
-            return {}
-        
-        total_generations = sum(stats['generations'] for stats in self.performance_data.values())
-        total_time = sum(stats['total_time'] for stats in self.performance_data.values())
-        avg_time = total_time / total_generations if total_generations > 0 else 0
-        
-        slowest_format = max(
-            self.performance_data.items(), 
-            key=lambda x: x[1]['avg_time']
-        ) if self.performance_data else None
-        
-        return {
-            'total_generations': total_generations,
-            'total_time': total_time,
-            'avg_time': avg_time,
-            'slowest_format': slowest_format[0] if slowest_format else None,
-            'slowest_time': slowest_format[1]['avg_time'] if slowest_format else 0,
-            'error_count': len(self.error_log),
-            'slow_format_count': len(self.slow_formats)
-        }
-```
-
-## 🛠️ Practical Exercises
-
-### Exercise 10.1: Build a Complete Custom Print Format
-
-Create a comprehensive print format with:
-- Custom HTML template
-- Advanced CSS styling
-- Jinja2 templating
-- Multiple data sources
-
-### Exercise 10.2: Implement Performance Optimization
-
-Implement performance optimizations:
-- Template caching
-- Document data caching
-- CSS optimization
-- Performance monitoring
-
-### Exercise 10.3: Create Multi-Language Print Formats
-
-Build multi-language print formats with:
-- Language-specific templates
-- Dynamic content translation
-- Currency and date formatting
-- Cultural adaptations
-
-## 🚀 Best Practices
-
-### Template Design
-
-- **Use semantic HTML** for better structure and accessibility
-- **Implement responsive design** for different screen sizes
-- **Use CSS Grid/Flexbox** for complex layouts
-- **Optimize for print** with print-specific styles
-- **Test across browsers** for consistency
-
-### Performance Optimization
-
-- **Cache templates** and CSS for faster rendering
-- **Optimize images** and assets for print
-- **Use efficient selectors** in CSS
-- **Minimize HTTP requests** for external resources
-- **Monitor performance** regularly
-
-### Print Format Standards
-
-- **Follow brand guidelines** for consistent appearance
-- **Include necessary information** for legal compliance
-- **Use appropriate fonts** for readability
-- **Test print output** on actual printers
-- **Consider paper size** and orientation
-
-## 📖 Further Reading
-
-- [Frappe Print Format Documentation](https://frappeframework.com/docs/user/en/print-format-designer)
-- [Jinja2 Template Documentation](https://jinja.palletsprojects.com/)
-- [CSS for Print Media](https://www.w3.org/TR/css-print/)
-- [PDF Generation Libraries](https://weasyprint.readthedocs.io/)
-
-## 🎯 Chapter Summary
-
-Mastering custom print formats is essential for professional document generation:
-
-- **Print Format Architecture** provides the foundation for template processing
-- **Custom Templates** enable tailored document designs
-- **Performance Optimization** ensures fast template rendering
-- **Advanced Styling** creates professional-looking documents
-- **Caching Strategies** improve print format performance and user experience
-
----
-
-**Next Chapter**: E-commerce platform development with complete online store implementation.
-
-
----
-
-## Addendum: Server-Side PDF Generation & Default Print Format
-
-### A.1 Server-Side PDF with `frappe.render_template()`
-
-Use `frappe.render_template()` to render a Jinja2 template string or file path, then pass the result to `frappe.utils.pdf.get_pdf()` to produce a PDF binary.
-
-```python
-# your_app/utils/pdf_utils.py
+# asset_management/utils/pdf_utils.py
 import frappe
 from frappe.utils.pdf import get_pdf
 
+
 @frappe.whitelist()
 def generate_asset_pdf(asset_name: str) -> dict:
-    """
-    Render an Asset document to PDF server-side and attach it to the record.
-    Returns the file URL.
-    """
-    doc = frappe.get_doc("Asset", asset_name)
+    """Render a Tracked Asset label to PDF and attach it to the record."""
+    doc = frappe.get_doc("Tracked Asset", asset_name)
+    # get_doc() does not check permissions; a whitelisted method must.
+    doc.check_permission("print")
 
-    # Render Jinja2 template — can be a template string or a path like
-    # "asset_management/templates/asset_label.html"
-    html = frappe.render_template(
-        "asset_management/templates/asset_label.html",
-        {"doc": doc},
-    )
-
-    # get_pdf() wraps wkhtmltopdf / WeasyPrint depending on site config
+    html = frappe.render_template("templates/asset_label.html", {"doc": doc})
     pdf_bytes = get_pdf(html, options={"page-size": "A4", "orientation": "Portrait"})
 
-    # Save as a private file attached to the document
     file_doc = frappe.get_doc(
         {
             "doctype": "File",
             "file_name": f"{asset_name}.pdf",
-            "attached_to_doctype": "Asset",
-            "attached_to_name": asset_name,
+            "attached_to_doctype": doc.doctype,
+            "attached_to_name": doc.name,
             "is_private": 1,
             "content": pdf_bytes,
         }
     )
-    file_doc.save(ignore_permissions=True)
+    file_doc.insert()
 
     return {"file_url": file_doc.file_url}
 ```
 
 Key points:
-- `frappe.render_template()` accepts either a template string or a path relative to any installed app's templates directory.
-- `get_pdf()` respects the `pdf_engine` key in `site_config.json` (`wkhtmltopdf` by default, `weasyprint` if set).
-- Always attach generated PDFs as `File` documents so they appear in the document's attachment list.
+- `frappe.render_template()` accepts a template string or a single-line path ending in a template extension (`.html`, `.css`, `.md`, …); paths are resolved by the Jinja loader across installed apps (`templates/asset_label.html` is found in any app's `templates/` folder).
+- `get_pdf(html, options=None, output=None)` renders with **wkhtmltopdf**; `options` are wkhtmltopdf command-line options without the leading dashes.
+- Never render a template string supplied by an end user with plain `jinja2.Environment` — always go through `frappe.render_template()`, which is sandboxed.
+- Attach generated PDFs as `File` documents so they appear in the document's attachment list, and insert them with the caller's permissions (no `ignore_permissions`).
 
-### 10.7 Custom Jinja Filters
+### 10.4 Custom Jinja Filters
 
-**Overview**
-
-Jinja filters are powerful tools in Frappe that allow you to transform and format data directly in templates. This guide explains how to create and implement custom Jinja filters in your Frappe applications.
-
-**What are Jinja Filters?**
-
-Jinja filters are functions that transform data values. They can be used in:
-- Print formats
-- Web templates
-- Email templates
-- Report templates
-- Any Jinja template context
-
-**Example Usage:**
-```jinja
-{{ 1234.56 | english_to_arabic_numbers }}
-<!-- Output: ١٢٣٤.٥٦ -->
-
-{{ 1500.75 | currency_to_arabic_words }}
-<!-- Output: ألف وخمسمائة جنيه وخمسة وسبعون قرشاً -->
-```
-
-**Creating Custom Jinja Filters**
+Jinja filters transform a value inside a template (`{{ value | my_filter }}`). Filters and methods registered by an app are available in every template rendered through Frappe's environment: print formats, web pages, email templates and `frappe.render_template()`.
 
 #### Step 1: Create the Filter Function
 
-Create a Python file in your app's utils directory:
-
 ```python
-# apps/your_app/your_app/utils/custom_jinja_filters/your_filter.py
+# your_app/utils/jinja_filters.py
 
-def your_custom_filter(value, *args, **kwargs):
-    """
-    Custom Jinja filter function
-    
-    Args:
-        value: The input value to be processed
-        *args: Additional positional arguments
-        **kwargs: Additional keyword arguments
-        
-    Returns:
-        Processed value
-    """
-    # Your filter logic here
-    return processed_value
+def english_to_arabic_numbers(value):
+    """Convert Western digits to Arabic-Indic digits: 1234 -> ١٢٣٤"""
+    if value is None or value == "":
+        return value
+    return str(value).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
 ```
 
 #### Step 2: Register the Filter
 
-Register your filter in your app's `hooks.py`:
+Register it with the `jinja` hook in your app's `hooks.py`. `filters` become `{{ value | name }}`, `methods` become `{{ name(value) }}`. Each entry is a dotted path to a function (or to a module, which registers every function defined in it); the template name is the function's own name.
 
 ```python
-# apps/your_app/your_app/hooks.py
+# your_app/hooks.py
 
-# Register custom Jinja filters
-jinja_filters = {
-    "your_filter": "your_app.utils.custom_jinja_filters.your_filter.your_custom_filter"
+jinja = {
+    "methods": [
+        "your_app.utils.jinja_methods",
+    ],
+    "filters": [
+        "your_app.utils.jinja_filters.english_to_arabic_numbers",
+        "your_app.utils.text_filters",
+        "your_app.utils.number_filters",
+    ],
 }
 ```
 
+Hooks are cached: run `bench --site your-site clear-cache` (or restart) after changing them.
+
 #### Step 3: Use in Templates
 
-Now you can use your filter in any Jinja template:
-
 ```jinja
-{{ some_value | your_filter }}
-{{ some_value | your_filter(arg1, arg2) }}
+{{ doc.name | english_to_arabic_numbers }}
+{{ doc.remarks | truncate_words(20) | e }}
 ```
 
-**Advanced Custom Jinja Filters**
-
-#### Arabic Number Converter
-
-```python
-# your_app/utils/custom_jinja_filters/arabic_filters.py
-
-def english_to_arabic_numbers(value):
-    """Convert English numbers to Arabic numbers"""
-    if not value:
-        return value
-    
-    # Mapping of English to Arabic digits
-    arabic_digits = {
-        '0': '٠', '1': '١', '2': '٢', '3': '٣', '4': '٤',
-        '5': '٥', '6': '٦', '7': '٧', '8': '٨', '9': '٩'
-    }
-    
-    # Convert string representation
-    result = str(value)
-    for english, arabic in arabic_digits.items():
-        result = result.replace(english, arabic)
-    
-    return result
-
-def currency_to_arabic_words(amount, currency='جنيه'):
-    """Convert currency amount to Arabic words"""
-    if not amount:
-        return ''
-    
-    # Convert amount to integer and decimal parts
-    amount_str = str(float(amount))
-    if '.' in amount_str:
-        integer_part, decimal_part = amount_str.split('.')
-        decimal_part = decimal_part[:2]  # Take first 2 decimal places
-    else:
-        integer_part = amount_str
-        decimal_part = '00'
-    
-    # Convert to Arabic words (simplified version)
-    integer_words = number_to_arabic_words(integer_part)
-    decimal_words = number_to_arabic_words(decimal_part)
-    
-    result = f"{integer_words} {currency}"
-    
-    if decimal_words and decimal_words != 'صفر':
-        result += f" و {decimal_words} قرشاً"
-    
-    return result
-
-def number_to_arabic_words(number):
-    """Convert number to Arabic words (simplified)"""
-    if not number or number == '0':
-        return 'صفر'
-    
-    # This is a simplified implementation
-    # In practice, you'd use a more comprehensive number-to-words library
-    units = ['صفر', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة']
-    tens = ['', 'عشرة', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون']
-    
-    # Simplified logic for demonstration
-    if len(number) == 1:
-        return units[int(number)]
-    elif len(number) == 2:
-        if number[0] == '1':
-            return units[int(number[1])] + ' عشر'
-        else:
-            return units[int(number[0])] + ' و ' + tens[int(number[1])]
-    else:
-        # For larger numbers, you'd implement more complex logic
-        return number  # Placeholder
-    
-    return number
-```
-
-#### Date and Time Filters
-
-```python
-# your_app/utils/custom_jinja_filters/date_filters.py
-
-import frappe
-from datetime import datetime, timedelta
-from hijri_converter import Gregorian
-
-def hijri_date(value, format="%Y-%m-%d"):
-    """Convert Gregorian date to Hijri date"""
-    if not value:
-        return value
-    
-    try:
-        # Parse input date
-        if isinstance(value, str):
-            date_obj = datetime.strptime(value, "%Y-%m-%d")
-        elif isinstance(value, datetime):
-            date_obj = value
-        else:
-            return value
-        
-        # Convert to Hijri
-        hijri = Gregorian(date_obj.year, date_obj.month, date_obj.day).to_hijri()
-        
-        # Format output
-        if format == "arabic":
-            return f"{hijri.day} {get_arabic_month(hijri.month)} {hijri.year} هـ"
-        else:
-            return f"{hijri.year}-{hijri.month:02d}-{hijri.day:02d} هـ"
-            
-    except Exception:
-        return value
-
-def get_arabic_month(month):
-    """Get Arabic month name"""
-    arabic_months = [
-        'محرم', 'صفر', 'ربيع الأول', 'ربيع الثاني', 'جمادى الأولى', 'جمادى الثانية',
-        'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'
-    ]
-    return arabic_months[month - 1]
-
-def relative_time(value):
-    """Convert date to relative time (e.g., "2 days ago")"""
-    if not value:
-        return value
-    
-    try:
-        if isinstance(value, str):
-            date_obj = frappe.utils.get_datetime(value)
-        else:
-            date_obj = value
-        
-        now = frappe.utils.now()
-        diff = now - date_obj
-        
-        days = diff.days
-        hours = diff.seconds // 3600
-        minutes = (diff.seconds % 3600) // 60
-        
-        if days > 0:
-            return f"{days} day{'s' if days != 1 else ''} ago"
-        elif hours > 0:
-            return f"{hours} hour{'s' if hours != 1 else ''} ago"
-        elif minutes > 0:
-            return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
-        else:
-            return "Just now"
-            
-    except Exception:
-        return value
-
-def format_date_arabic(value, format="%d %B %Y"):
-    """Format date in Arabic"""
-    if not value:
-        return value
-    
-    try:
-        date_obj = frappe.utils.get_datetime(value)
-        
-        # Arabic month names
-        arabic_months = [
-            'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-            'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
-        ]
-        
-        # Format components
-        day = date_obj.day
-        month = arabic_months[date_obj.month - 1]
-        year = date_obj.year
-        
-        # Apply format
-        result = format.replace('%d', str(day))
-        result = result.replace('%B', month)
-        result = result.replace('%Y', str(year))
-        
-        return result
-        
-    except Exception:
-        return value
-```
+Because autoescaping is off, a filter that returns HTML is inserted as-is. A filter that builds HTML from user data must escape that data itself (see `highlight_search` below).
 
 #### String and Text Filters
 
 ```python
-# your_app/utils/custom_jinja_filters/text_filters.py
+# your_app/utils/text_filters.py
 
 def camel_case(value):
     """Convert string to camel case"""
@@ -2653,10 +297,10 @@ def format_phone(value, country_code='+20'):
         return value
 ```
 
-#### Currency and Number Filters
+#### Number Filters
 
 ```python
-# your_app/utils/custom_jinja_filters/currency_filters.py
+# your_app/utils/number_filters.py
 
 def format_currency_arabic(value, currency='جنيه'):
     """Format currency amount in Arabic"""
@@ -2733,364 +377,115 @@ def ordinal_suffix(value):
     except (ValueError, TypeError):
         return value
 ```
-
-#### Business Logic Filters
-
-```python
-# your_app/utils/custom_jinja_filters/business_filters.py
-
-import frappe
-
-def customer_status(customer_name):
-    """Get customer status information"""
-    if not customer_name:
-        return {}
-    
-    try:
-        # Get customer details
-        customer = frappe.get_value('Customer', customer_name, 
-            ['customer_name', 'customer_group', 'territory', 'credit_limit', 'credit_balance'], as_dict=True)
-        
-        if not customer:
-            return {}
-        
-        # Calculate credit utilization
-        credit_utilization = 0
-        if customer.credit_limit and customer.credit_limit > 0:
-            credit_utilization = (customer.credit_balance / customer.credit_limit) * 100
-        
-        # Determine status
-        if credit_utilization > 90:
-            status = 'Critical'
-            status_color = 'red'
-        elif credit_utilization > 70:
-            status = 'Warning'
-            status_color = 'orange'
-        else:
-            status = 'Good'
-            status_color = 'green'
-        
-        return {
-            'status': status,
-            'status_color': status_color,
-            'credit_utilization': round(credit_utilization, 2),
-            'available_credit': customer.credit_limit - customer.credit_balance
-        }
-        
-    except Exception:
-        return {}
-
-def document_age(doc_name, doctype):
-    """Calculate document age in days"""
-    if not doc_name or not doctype:
-        return 0
-    
-    try:
-        creation = frappe.db.get_value(doctype, doc_name, 'creation')
-        if creation:
-            age = frappe.utils.time_diff_in_days(frappe.utils.now(), creation)
-            return max(0, age)
-    except Exception:
-        pass
-    
-    return 0
-
-def workflow_status(doctype, docname):
-    """Get document workflow status"""
-    if not doctype or not docname:
-        return {}
-    
-    try:
-        # Check if document has workflow
-        workflow_name = frappe.db.get_value('Workflow', 
-            {'document_type': doctype}, 'name')
-        
-        if not workflow_name:
-            return {'has_workflow': False}
-        
-        # Get current workflow state
-        workflow_state = frappe.db.get_value(doctype, docname, 'workflow_state')
-        
-        # Get next possible actions
-        next_actions = []
-        if workflow_state:
-            actions = frappe.get_all('Workflow Action',
-                filters={
-                    'workflow': workflow_name,
-                    'state': workflow_state
-                },
-                fields=['action', 'next_state', 'allowed_roles']
-            )
-            
-            user_roles = frappe.get_roles()
-            for action in actions:
-                if any(role in user_roles for role in action.allowed_roles):
-                    next_actions.append({
-                        'action': action.action,
-                        'next_state': action.next_state
-                    })
-        
-        return {
-            'has_workflow': True,
-            'current_state': workflow_state,
-            'next_actions': next_actions
-        }
-        
-    except Exception:
-        return {'has_workflow': False}
-
-def outstanding_amount(doctype, docname):
-    """Calculate outstanding amount for document"""
-    if not doctype or not docname:
-        return 0
-    
-    try:
-        if doctype in ['Sales Invoice', 'Purchase Invoice']:
-            outstanding = frappe.db.get_value(doctype, docname, 'outstanding_amount')
-            return outstanding or 0
-        elif doctype == 'Sales Order':
-            # Calculate from linked invoices
-            linked_invoices = frappe.get_all('Sales Invoice Item',
-                filters={'sales_order': docname},
-                fields=['parent']
-            )
-            
-            total_invoiced = 0
-            for invoice in linked_invoices:
-                total_invoiced += frappe.db.get_value('Sales Invoice', 
-                    invoice.parent, 'grand_total') or 0
-            
-            order_total = frappe.db.get_value('Sales Order', docname, 'grand_total') or 0
-            return order_total - total_invoiced
-        
-    except Exception:
-        pass
-    
-    return 0
-```
-
-#### Registering All Filters
-
-```python
-# your_app/hooks.py
-
-# Register all custom Jinja filters
-jinja_filters = {
-    # Number and currency filters
-    "english_to_arabic_numbers": "your_app.utils.custom_jinja_filters.arabic_filters.english_to_arabic_numbers",
-    "currency_to_arabic_words": "your_app.utils.custom_jinja_filters.arabic_filters.currency_to_arabic_words",
-    "format_currency_arabic": "your_app.utils.custom_jinja_filters.currency_filters.format_currency_arabic",
-    "percentage_change": "your_app.utils.custom_jinja_filters.currency_filters.percentage_change",
-    "format_file_size": "your_app.utils.custom_jinja_filters.currency_filters.format_file_size",
-    "ordinal_suffix": "your_app.utils.custom_jinja_filters.currency_filters.ordinal_suffix",
-    
-    # Date and time filters
-    "hijri_date": "your_app.utils.custom_jinja_filters.date_filters.hijri_date",
-    "relative_time": "your_app.utils.custom_jinja_filters.date_filters.relative_time",
-    "format_date_arabic": "your_app.utils.custom_jinja_filters.date_filters.format_date_arabic",
-    
-    # Text and string filters
-    "camel_case": "your_app.utils.custom_jinja_filters.text_filters.camel_case",
-    "snake_case": "your_app.utils.custom_jinja_filters.text_filters.snake_case",
-    "truncate_words": "your_app.utils.custom_jinja_filters.text_filters.truncate_words",
-    "highlight_search": "your_app.utils.custom_jinja_filters.text_filters.highlight_search",
-    "format_phone": "your_app.utils.custom_jinja_filters.text_filters.format_phone",
-    
-    # Business logic filters
-    "customer_status": "your_app.utils.custom_jinja_filters.business_filters.customer_status",
-    "document_age": "your_app.utils.custom_jinja_filters.business_filters.document_age",
-    "workflow_status": "your_app.utils.custom_jinja_filters.business_filters.workflow_status",
-    "outstanding_amount": "your_app.utils.custom_jinja_filters.business_filters.outstanding_amount"
-}
-```
-
-**Using Custom Filters in Print Formats**
+#### Using Custom Filters in a Print Format
 
 ```html
-<!-- Print Format Example with Custom Filters -->
 <div class="print-format">
-    <div class="header">
-        <h2>{{ doc.name | english_to_arabic_numbers }}</h2>
-        <p>Date: {{ doc.creation | hijri_date("arabic") }}</p>
-        <p>Age: {{ doc.name | document_age("Sales Invoice") }} days</p>
-    </div>
-    
-    <div class="customer-info">
-        <h3>Customer Information</h3>
-        {% set customer_info = doc.customer | customer_status %}
-        <p>Status: <span class="badge badge-{{ customer_info.status_color }}">{{ customer_info.status }}</span></p>
-        <p>Credit Utilization: {{ customer_info.credit_utilization }}%</p>
-    </div>
-    
-    <div class="amounts">
-        <h3>Financial Information</h3>
-        <p>Total Amount: {{ doc.grand_total | format_currency_arabic }}</p>
-        <p>In Words: {{ doc.grand_total | currency_to_arabic_words }}</p>
-        <p>Outstanding: {{ doc.name | outstanding_amount("Sales Invoice") | format_currency_arabic }}</p>
-    </div>
-    
-    <div class="items">
-        <h3>Items</h3>
-        {% for item in doc.items %}
-        <div class="item-row">
-            <span>{{ item.item_code | camel_case }}</span>
-            <span>{{ item.qty | english_to_arabic_numbers }}</span>
-            <span>{{ item.rate | format_currency_arabic }}</span>
-            <span>{{ item.amount | format_currency_arabic }}</span>
-        </div>
-        {% endfor %}
-    </div>
-    
-    <div class="footer">
-        <p>Document Age: {{ doc.name | document_age("Sales Invoice") }} days old</p>
-        <p>Generated: {{ frappe.utils.now() | relative_time }}</p>
-    </div>
+	<h2>{{ doc.name | english_to_arabic_numbers }}</h2>
+
+	<table class="items-table">
+		{% for item in doc.items %}
+		<tr>
+			<td>{{ item.item_name | truncate_words(8) | e }}</td>
+			<td>{{ item.qty | english_to_arabic_numbers }}</td>
+			<td>{{ item.amount | format_currency_arabic }}</td>
+		</tr>
+		{% endfor %}
+	</table>
+
+	<p>Total: {{ doc.grand_total | format_currency_arabic }}</p>
+	<p>In words: {{ doc.in_words | e }}</p>
+	<p>Outstanding: {{ doc.get_formatted("outstanding_amount") }}</p>
 </div>
 ```
 
-**Performance Considerations**
+#### Testing Custom Filters
+
+Filters are plain functions, so test them directly. Put the file inside your app so `bench run-tests` finds it:
 
 ```python
-# your_app/utils/custom_jinja_filters/performance_filters.py
+# your_app/tests/test_jinja_filters.py
+# bench --site your-site run-tests --module your_app.tests.test_jinja_filters
 
-from functools import lru_cache
-import frappe
+from frappe.tests.utils import FrappeTestCase
 
-@lru_cache(maxsize=1000)
-def cached_currency_conversion(amount, from_currency, to_currency):
-    """Cached currency conversion filter"""
-    try:
-        # Get exchange rate
-        exchange_rate = frappe.db.get_value('Currency Exchange Rate', {
-            'from_currency': from_currency,
-            'to_currency': to_currency,
-            'date': frappe.utils.today()
-        }, 'exchange_rate')
-        
-        if not exchange_rate:
-            return amount
-        
-        return amount * exchange_rate
-        
-    except Exception:
-        return amount
+from your_app.utils.jinja_filters import english_to_arabic_numbers
+from your_app.utils.text_filters import camel_case, snake_case
 
-def memoize_filter(func):
-    """Decorator to memoize filter results"""
-    cache = {}
-    
-    def wrapper(*args, **kwargs):
-        key = str(args) + str(kwargs)
-        if key not in cache:
-            cache[key] = func(*args, **kwargs)
-        return cache[key]
-    
-    return wrapper
 
-@memoize_filter
-def expensive_calculation(value):
-    """Example of an expensive calculation filter"""
-    # Simulate expensive operation
-    import time
-    time.sleep(0.1)  # Simulate processing time
-    
-    return value * 2
-```
-
-**Testing Custom Filters**
-
-```python
-# your_app/tests/test_custom_filters.py
-
-import frappe
-import unittest
-from your_app.utils.custom_jinja_filters.arabic_filters import english_to_arabic_numbers, currency_to_arabic_words
-from your_app.utils.custom_jinja_filters.date_filters import hijri_date, relative_time
-from your_app.utils.custom_jinja_filters.text_filters import camel_case, snake_case
-
-class TestCustomJinjaFilters(unittest.TestCase):
-    
+class TestCustomJinjaFilters(FrappeTestCase):
     def test_english_to_arabic_numbers(self):
-        """Test English to Arabic number conversion"""
         self.assertEqual(english_to_arabic_numbers("1234"), "١٢٣٤")
         self.assertEqual(english_to_arabic_numbers(5678), "٥٦٧٨")
+        self.assertEqual(english_to_arabic_numbers(0), "٠")
         self.assertEqual(english_to_arabic_numbers(""), "")
-        self.assertEqual(english_to_arabic_numbers(None), None)
-    
-    def test_currency_to_arabic_words(self):
-        """Test currency to Arabic words conversion"""
-        result = currency_to_arabic_words(1500.75)
-        self.assertIn("ألف وخمسمائة", result)
-        self.assertIn("جنيه", result)
-        self.assertIn("خمسة وسبعون قرشاً", result)
-    
+        self.assertIsNone(english_to_arabic_numbers(None))
+
     def test_camel_case(self):
-        """Test camel case conversion"""
         self.assertEqual(camel_case("hello world"), "helloWorld")
         self.assertEqual(camel_case("test_case_filter"), "testCaseFilter")
         self.assertEqual(camel_case(""), "")
-    
+
     def test_snake_case(self):
-        """Test snake case conversion"""
         self.assertEqual(snake_case("HelloWorld"), "hello_world")
         self.assertEqual(snake_case("TestCaseFilter"), "test_case_filter")
         self.assertEqual(snake_case(""), "")
-    
-    def test_hijri_date(self):
-        """Test Hijri date conversion"""
-        # Test with known date
-        result = hijri_date("2023-01-01")
-        self.assertIn("هـ", result)  # Should contain Hijri suffix
-    
-    def test_relative_time(self):
-        """Test relative time formatting"""
-        # Test with recent date
-        result = relative_time(frappe.utils.add_days_to_date(frappe.utils.nowdate(), -2))
-        self.assertIn("ago", result)
-
-# Run tests
-def run_filter_tests():
-    """Run all filter tests"""
-    suite = unittest.TestLoader().loadTestsFromTestCase(TestCustomJinjaFilters)
-    runner = unittest.TextTestRunner(verbosity=2)
-    result = runner.run(suite)
-    
-    return result.wasSuccessful()
 ```
 
-**Best Practices for Custom Jinja Filters**
+## 🛠️ Practical Exercises
 
-1. **Error Handling**: Always handle edge cases and invalid inputs gracefully
-2. **Performance**: Use caching for expensive operations
-3. **Documentation**: Provide clear docstrings for all filter functions
-4. **Testing**: Write comprehensive tests for all custom filters
-5. **Naming**: Use descriptive names that clearly indicate the filter's purpose
-6. **Type Safety**: Validate input types and handle type conversions
-7. **Localization**: Consider internationalization and localization requirements
-8. **Security**: Sanitize inputs to prevent XSS attacks in HTML output
+### Exercise 10.1: Build a Complete Custom Print Format
 
----
+**Start from:** a site with ERPNext, one submitted Sales Invoice with at least two items and one tax row, and the files `print_format_templates/sales_invoice.html` + `css/invoice_styles.css` from this chapter.
 
-## 🎯 **Print Format Best Practices Summary**
+**Done when:** a Print Format named "Book Invoice" (Custom Format, Jinja) renders that invoice as PDF with the Letter Head shown only when the checkbox is ticked, all amounts printed through `get_formatted`, a customer named `<b>Test</b>` printed literally (not bold), and a 40-row invoice breaking across pages without splitting a row.
 
-### **Template Design Principles**
-- **Separation of Concerns**: Keep business logic separate from presentation
-- **Reusability**: Create modular templates that can be reused across doctypes
-- **Maintainability**: Use clear, well-documented template code
-- **Performance**: Optimize template rendering for large documents
+### Exercise 10.2: Measure and Optimize a Print Format
 
-### **Custom Filter Development**
-- **Error Handling**: Handle edge cases and invalid inputs gracefully
-- **Performance**: Use caching for expensive operations
-- **Testing**: Write comprehensive tests for all custom filters
-- **Security**: Sanitize inputs to prevent XSS attacks
+**Start from:** the print format from Exercise 10.1, modified so that each item row calls `frappe.db.get_value("Item", item.item_code, "brand")`.
 
-### **Print Format Optimization**
-- **Caching**: Use template caching for frequently used formats
-- **Lazy Loading**: Load data only when needed
-- **Minification**: Minimize HTML/CSS for faster rendering
-- **Batch Processing**: Process multiple documents efficiently
+**Done when:** you have recorded the query count for printing a 40-row invoice (Recorder at `/app/recorder`), removed the per-row query (one query before the loop, or a field already on the row), and the recorded query count no longer grows with the number of rows.
 
----
+### Exercise 10.3: Create a Multi-Language Print Format
 
-**💡 Pro Tip**: Custom Jinja filters significantly enhance the power and flexibility of your print formats. Start with simple filters and gradually build more complex ones as needed. Always test filters thoroughly before deploying to production.
+**Start from:** the same Sales Invoice and a customer whose **Print Language** is Arabic (`ar`); the `english_to_arabic_numbers` filter from section 10.4 not yet registered.
+
+**Done when:** the filter is registered through the `jinja` hook and covered by a passing `bench run-tests` module; the static labels of your template are wrapped in `{{ _("...") }}`; printing the invoice in Arabic shows translated labels, right-to-left layout (`dir="rtl"`), and Arabic-Indic digits for the quantities, while printing in English is unchanged.
+
+## 🚀 Best Practices
+
+### Template Design
+
+- **Lay out with tables or float columns** — wkhtmltopdf does not support CSS Grid or modern Flexbox
+- **Use print units** (`mm`, `pt`) and set the page size/margins on the Print Format or in `@page`
+- **Control pagination** with `page-break-inside: avoid` on rows and blocks that must stay together
+- **Escape free text** with `|e`; never mark user input as safe
+- **Format values with `get_formatted`** instead of hand-formatting numbers and dates
+- **Test the PDF**, not only the browser preview — they use different rendering engines
+
+### Performance
+
+- **Do not cache rendered print HTML** — a cached print of an edited document is a wrong document
+- **Keep queries out of loops** in templates; fetch once before the loop or compute in the controller
+- **Keep images small and local** — wkhtmltopdf downloads every image on each render
+- **Print in bulk in the background** — the list view's bulk print uses `frappe.utils.print_format.download_multi_pdf`
+
+### Custom Filters
+
+- **Keep them pure** (value in, value out) so they are trivial to test
+- **Handle `None` and empty values** — print formats are rendered for incomplete drafts too
+- **Escape user data** inside any filter that returns HTML
+
+## 📖 Further Reading
+
+- Frappe source: `frappe/www/printview.py` (rendering), `frappe/utils/pdf.py` (PDF), `frappe/utils/jinja.py` (environment and the `jinja` hook)
+- [Jinja Template Documentation](https://jinja.palletsprojects.com/)
+- [wkhtmltopdf](https://wkhtmltopdf.org/)
+
+## 🎯 Chapter Summary
+
+- A Print Format is a Jinja template rendered in Frappe's sandboxed environment with `doc`, `letter_head`, `print_settings` and friends, then converted to PDF by wkhtmltopdf
+- Custom formats need table-based, print-unit layouts and explicit escaping of free text
+- `doc.get_formatted()` gives form-identical formatting for currency, dates and numbers
+- `frappe.get_print()` / `frappe.attach_print()` cover standard server-side PDFs; `frappe.render_template()` + `get_pdf()` cover custom ones — always behind a permission check
+- Custom filters and methods are registered through the `jinja` hook in `hooks.py`

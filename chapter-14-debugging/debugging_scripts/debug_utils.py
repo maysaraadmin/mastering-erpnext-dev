@@ -4,11 +4,12 @@ Debugging Utilities
 Chapter 14: Debugging Like a Pro
 
 Practical debugging helpers for use in bench console and custom apps.
-Run interactively: bench --site <sitename> console
+Copy this file into your app (e.g. your_app/debug_utils.py) so that it is
+importable, then run: bench --site <sitename> console
 """
 
 import frappe
-import json
+import frappe.permissions
 import time
 import traceback
 
@@ -16,7 +17,7 @@ import traceback
 # =============================================================================
 # BENCH CONSOLE QUICK HELPERS
 # Usage: bench --site dev.local console
-#        >>> from debug_utils import doc, sql, perms, inspect_doctype
+#        >>> from your_app.debug_utils import doc, sql, perms, inspect_doctype
 # =============================================================================
 
 def doc(doctype, name):
@@ -51,7 +52,7 @@ def inspect_doctype(doctype):
     
     Usage:
         bench --site dev.local console
-        >>> from debug_utils import inspect_doctype
+        >>> from your_app.debug_utils import inspect_doctype
         >>> inspect_doctype('Asset')
     """
     print(f"\n=== DocType: {doctype} ===")
@@ -113,11 +114,12 @@ def debug_user(user=None):
     for r in sorted(roles):
         print(f"  - {r}")
 
-    user_perms = frappe.get_user_permissions(user)
+    # {doctype: [{"doc": ..., "applicable_for": ..., "is_default": ...}, ...]}
+    user_perms = frappe.permissions.get_user_permissions(user)
     if user_perms:
         print(f"\n--- User Permissions ---")
-        for allow_type, values in user_perms.items():
-            print(f"  {allow_type}: {list(values.keys())[:5]}")
+        for allow_type, rows in user_perms.items():
+            print(f"  {allow_type}: {[row.get('doc') for row in rows][:5]}")
     else:
         print("\n  No User Permissions defined (full access within roles).")
 
@@ -137,9 +139,9 @@ def profile_query(query, params=None, runs=3):
     result = None
 
     for i in range(runs):
-        start = time.time()
+        start = time.perf_counter()
         result = frappe.db.sql(query, params or (), as_dict=True)
-        times.append(time.time() - start)
+        times.append(time.perf_counter() - start)
 
     avg = sum(times) / len(times)
     print(f"\n=== Query Profile ({runs} runs) ===")
@@ -159,43 +161,6 @@ def profile_query(query, params=None, runs=3):
         print(f"  EXPLAIN failed: {e}")
 
     return result
-
-
-# =============================================================================
-# DOCUMENT DIFF — WHAT CHANGED?
-# =============================================================================
-
-def diff_doc(doctype, name):
-    """
-    Show which fields differ between the in-memory doc and the database.
-    Useful for understanding what a save() call will actually change.
-    
-    Usage:
-        >>> d = doc('Asset', 'ASSET-GEN-000001')
-        >>> d.status = 'In Use'
-        >>> diff_doc('Asset', d.name)   # shows status changed
-    """
-    db_doc = frappe.get_doc(doctype, name)
-    mem_doc = frappe.get_doc(doctype, name)  # fresh copy
-
-    print(f"\n=== Document Diff: {doctype} {name} ===")
-    print("  (comparing DB values — modify mem_doc then call diff manually)")
-
-    changes = {}
-    for field in db_doc.meta.fields:
-        fn = field.fieldname
-        db_val = db_doc.get(fn)
-        mem_val = mem_doc.get(fn)
-        if db_val != mem_val:
-            changes[fn] = {'db': db_val, 'mem': mem_val}
-
-    if changes:
-        for fn, vals in changes.items():
-            print(f"  {fn}: {vals['db']!r} → {vals['mem']!r}")
-    else:
-        print("  No differences found.")
-
-    return changes
 
 
 # =============================================================================

@@ -1,1065 +1,115 @@
 # Chapter 28: DevOps and Deployment
 
-## 🎯 Learning Objectives
+## Learning Objectives
 
-By the end of this chapter, you will master:
-- **Container-based deployment** using Docker and Docker Compose
-- **Production configuration** and security hardening
-- **CI/CD pipelines** for automated deployment
-- **Monitoring and logging** in production environments
-- **Backup and disaster recovery** strategies
-- **Performance optimization** for production workloads
+By the end of this chapter you will be able to:
+- Tell `developer_mode` apart from a production setup
+- Put a bench into production with nginx and supervisor, with a domain and TLS
+- Protect and migrate a site's encryption key
+- Build a custom Docker image and run it with Docker Compose
+- Back up, restore and monitor a site
+- Run your app's tests in CI and deploy the result
 
-## 📚 Chapter Topics
+All commands target Frappe/ERPNext **v15** (`version-15`); differences for v14 are noted where they exist.
 
-### 28.1 Developer Mode vs Production Mode
+---
 
-### What is `developer_mode`?
+## 28.1 Developer Mode vs Production Setup
 
-A setting in `site_config.json` or `common_site_config.json`:
+These are two independent things that are often confused.
+
+### `developer_mode` — a site setting
+
+A key in `site_config.json` or `common_site_config.json`:
 
 ```json
-{ "developer_mode": 1 }   // Development
-{ "developer_mode": 0 }   // Production (default)
+{ "developer_mode": 1 }
 ```
 
-This controls system behavior — NOT how you run Frappe.
+It changes what the framework lets you do, not how it is run:
 
-### Key Differences
-
-| Feature | Developer Mode | Production Mode |
-|---------|---------------|-----------------|
-| Asset Minification | Disabled (faster builds) | Enabled (smaller files) |
-| Error Tracebacks | Full details shown | Hidden from users |
-| Edit Standard DocTypes | Allowed | Read-only |
-| Export to JSON files | Automatic | Disabled |
-| File Watching | Enabled | Disabled |
-| Live Reload | Available | Disabled |
-| Performance | Slower | Faster |
-| Security | Low | High |
-
-### How to Switch
+| Behaviour | `developer_mode: 1` | `developer_mode: 0` (default) |
+|-----------|---------------------|-------------------------------|
+| Edit standard DocTypes, reports, pages from the UI | Allowed, and written to the app's files | Not allowed |
+| New DocTypes created in the UI | Standard (exported as JSON into your app) | Custom (stored in the database only) |
+| `bench build` without `--production` | Not minified (faster builds) | Minified |
 
 ```bash
-# Enable production mode
-bench --site site1.local set-config developer_mode 0
-
-# Enable development mode
-bench --site site1.local set-config developer_mode 1
+bench --site site1.local set-config -p developer_mode 1   # enable
+bench --site site1.local set-config -p developer_mode 0   # disable
 ```
 
-### 28.2 Docker-based Deployment
+Whether error tracebacks reach the browser is **not** controlled by `developer_mode`; it is the System Settings field `allow_error_traceback` (Chapter 26).
 
-## Introduction to Docker
+> Never enable `developer_mode` on a live site: any System Manager could then change standard DocTypes and write files into your apps.
 
-### What is Docker?
+### How the processes are run
 
-Docker is a platform that packages applications and dependencies into lightweight, portable containers. Containers include everything needed to run an application: code, runtime, system tools, libraries, and settings.
+1. **`bench start`** — development
+   - Starts everything in your terminal from the `Procfile` (Chapter 25)
+   - Werkzeug development server, asset watcher, auto-reload
+   - Stops with Ctrl+C
 
-### Docker vs Traditional Virtualization
+2. **nginx + supervisor** — production
+   - nginx terminates HTTP(S), serves static assets and proxies to Gunicorn and Socket.IO
+   - supervisor keeps Gunicorn, the workers, the scheduler and Socket.IO running and restarts them if they die
 
-| Aspect | Virtual Machines | Docker Containers |
-|---------|------------------|-------------------|
-| **OS Kernel** | Separate kernel per VM | Shared host kernel |
-| **Resource Usage** | Heavy (1-2GB RAM per VM) | Lightweight (50-100MB per container) |
-| **Startup Time** | Minutes | Seconds |
-| **Portability** | Limited | Highly portable |
-
-### Frappe Docker Architecture
-
-Frappe applications use a multi-container approach:
-
-```yaml
-# Typical Frappe Docker setup
-services:
-  # Backend: Frappe/ERPNext application
-  frappe:
-    image: frappe/erpnext:v15
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
-      - apps:/home/frappe/frappe-bench/apps
-  
-  # Database: MariaDB/PostgreSQL
-  db:
-    image: mariadb:10.6
-    environment:
-      MYSQL_ROOT_PASSWORD: root_password
-  
-  # Cache: Redis
-  redis-cache:
-    image: redis:6.2-alpine
-    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
-  
-  # Queue: Redis
-  redis-queue:
-    image: redis:6.2-alpine
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
-  
-  # Frontend: Nginx reverse proxy
-  nginx:
-    image: nginx:alpine
-    ports:
-      - "80:80"
-      - "443:443"
-```
-
-## Creating Your First Frappe Dockerfile
-
-### Basic Dockerfile for Custom Frappe App
-
-```dockerfile
-# Multi-stage build for production optimization
-FROM frappe/erpnext:v15 AS builder
-
-# Set working directory
-WORKDIR /home/frappe/frappe-bench
-
-# Copy custom app
-COPY my_custom_app /home/frappe/frappe-bench/apps/my_custom_app
-
-# Install app dependencies
-RUN bench build --app my_custom_app
-
-# Production stage
-FROM frappe/erpnext:v15
-
-WORKDIR /home/frappe/frappe-bench
-
-# Copy built assets from builder stage
-COPY --from=builder /home/frappe/frappe-bench/sites /home/frappe/frappe-bench/sites
-COPY --from=builder /home/frappe/frappe-bench/apps/my_custom_app /home/frappe/frappe-bench/apps/my_custom_app
-
-# Set permissions
-RUN chown -R frappe:frappe /home/frappe/frappe-bench
-
-USER frappe
-
-# Expose port
-EXPOSE 8000
-
-# Start command
-CMD ["bench", "start"]
-```
-
-### Advanced Dockerfile with Optimization
-
-```dockerfile
-FROM frappe/erpnext:v15 AS base
-
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    python3-dev \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-# Development stage
-FROM base AS development
-
-WORKDIR /home/frappe/frappe-bench
-
-# Enable development mode
-ENV DEVELOPER_MODE=1
-
-# Copy source code
-COPY . .
-
-# Install dependencies
-RUN bench setup requirements --dev
-RUN bench build
-
-# Production stage
-FROM base AS production
-
-WORKDIR /home/frappe/frappe-bench
-
-# Copy only necessary files
-COPY --from=development /home/frappe/frappe-bench/sites /home/frappe/frappe-bench/sites
-COPY --from=development /home/frappe/frappe-bench/apps /home/frappe/frappe-bench/apps
-
-# Production settings
-ENV DEVELOPER_MODE=0
-ENV MAINTENANCE_MODE=0
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:8000/api/method/version || exit 1
-
-USER frappe
-
-EXPOSE 8000
-
-CMD ["bench", "serve", "--port=8000", "--no-reload"]
-```
-
-## Docker Compose for Production
-
-### Complete Production Docker Compose
-
-```yaml
-version: '3.8'
-
-services:
-  # Frappe Application
-  frappe:
-    image: frappe/erpnext:v15
-    container_name: frappe-app
-    restart: unless-stopped
-    environment:
-      - FRAPPE_SITE=site1.local
-      - MYSQL_ROOT_PASSWORD=admin
-      - REDIS_CACHE=redis-cache:6379
-      - REDIS_QUEUE=redis-queue:6379
-    volumes:
-      - ./sites:/home/frappe/frappe-bench/sites:rw
-      - ./apps:/home/frappe/frappe-bench/apps:rw
-      - frappe-logs:/home/frappe/frappe-bench/logs
-      - frappe-backup:/home/frappe/frappe-bench/sites/site1.local/private/backups
-    depends_on:
-      - db
-      - redis-cache
-      - redis-queue
-    networks:
-      - frappe-network
-    ports:
-      - "8000:8000"
-
-  # Database
-  db:
-    image: mariadb:10.6
-    container_name: frappe-db
-    restart: unless-stopped
-    environment:
-      - MYSQL_ROOT_PASSWORD=admin
-      - MYSQL_USER=frappe
-      - MYSQL_PASSWORD=frappe
-      - MYSQL_DATABASE=frappe
-    volumes:
-      - db-data:/var/lib/mysql
-      - ./mysql/my.cnf:/etc/mysql/conf.d/frappe.cnf:ro
-    networks:
-      - frappe-network
-    command: --default-authentication-plugin=mysql_native_password
-
-  # Redis Cache
-  redis-cache:
-    image: redis:6.2-alpine
-    container_name: frappe-cache
-    restart: unless-stopped
-    volumes:
-      - redis-cache-data:/data
-    networks:
-      - frappe-network
-    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
-
-  # Redis Queue
-  redis-queue:
-    image: redis:6.2-alpine
-    container_name: frappe-queue
-    restart: unless-stopped
-    volumes:
-      - redis-queue-data:/data
-    networks:
-      - frappe-network
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
-
-  # Nginx Reverse Proxy
-  nginx:
-    image: nginx:alpine
-    container_name: frappe-nginx
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/sites:/etc/nginx/sites-available:ro
-      - ./ssl:/etc/nginx/ssl:ro
-      - frappe-logs:/var/log/nginx
-    depends_on:
-      - frappe
-    networks:
-      - frappe-network
-
-  # Background Worker
-  worker:
-    image: frappe/erpnext:v15
-    container_name: frappe-worker
-    restart: unless-stopped
-    environment:
-      - FRAPPE_SITE=site1.local
-      - MYSQL_ROOT_PASSWORD=admin
-      - REDIS_CACHE=redis-cache:6379
-      - REDIS_QUEUE=redis-queue:6379
-    volumes:
-      - ./sites:/home/frappe/frappe-bench/sites:rw
-      - ./apps:/home/frappe/frappe-bench/apps:rw
-      - frappe-logs:/home/frappe/frappe-bench/logs
-    depends_on:
-      - db
-      - redis-cache
-      - redis-queue
-    networks:
-      - frappe-network
-    command: bench worker
-
-volumes:
-  db-data:
-    driver: local
-  redis-cache-data:
-    driver: local
-  redis-queue-data:
-    driver: local
-  frappe-logs:
-    driver: local
-  frappe-backup:
-    driver: local
-
-networks:
-  frappe-network:
-    driver: bridge
-```
-
-### Environment Configuration
-
-```bash
-# .env file
-FRAPPE_VERSION=v15
-SITE_NAME=erp.example.com
-MYSQL_ROOT_PASSWORD=your_secure_password
-MYSQL_PASSWORD=your_mysql_password
-REDIS_PASSWORD=your_redis_password
-
-# SSL Configuration
-SSL_CERT_PATH=./ssl/cert.pem
-SSL_KEY_PATH=./ssl/key.pem
-
-# Backup Configuration
-BACKUP_SCHEDULE=0 2 * * *
-BACKUP_RETENTION_DAYS=30
-```
-
-## Production Nginx Configuration
-
-### Nginx Conf for Frappe
-
-```nginx
-# /etc/nginx/nginx.conf
-user nginx;
-worker_processes auto;
-error_log /var/log/nginx/error.log warn;
-pid /var/run/nginx.pid;
-
-events {
-    worker_connections 1024;
-    use epoll;
-    multi_accept on;
-}
-
-http {
-    include /etc/nginx/mime.types;
-    default_type application/octet-stream;
-
-    # Logging format
-    log_format main '$remote_addr - $remote_user [$time_local] "$request" '
-                    '$status $body_bytes_sent "$http_referer" '
-                    '"$http_user_agent" "$http_x_forwarded_for"';
-
-    access_log /var/log/nginx/access.log main;
-
-    # Performance optimizations
-    sendfile on;
-    tcp_nopush on;
-    tcp_nodelay on;
-    keepalive_timeout 65;
-    types_hash_max_size 2048;
-
-    # Gzip compression
-    gzip on;
-    gzip_vary on;
-    gzip_min_length 1024;
-    gzip_proxied any;
-    gzip_comp_level 6;
-    gzip_types
-        text/plain
-        text/css
-        text/xml
-        text/javascript
-        application/json
-        application/javascript
-        application/xml+rss
-        application/atom+xml
-        image/svg+xml;
-
-    # Security headers
-    add_header X-Frame-Options DENY;
-    add_header X-Content-Type-Options nosniff;
-    add_header X-XSS-Protection "1; mode=block";
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-
-    # Rate limiting
-    limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
-    limit_req_zone $binary_remote_addr zone=login:10m rate=1r/s;
-
-    # Include site configurations
-    include /etc/nginx/sites-enabled/*;
-}
-```
-
-### Site Configuration
-
-```nginx
-# /etc/nginx/sites-available/erp.example.com
-server {
-    listen 80;
-    server_name erp.example.com;
-    return 301 https://$server_name$request_uri;
-}
-
-server {
-    listen 443 ssl http2;
-    server_name erp.example.com;
-
-    # SSL configuration
-    ssl_certificate /etc/nginx/ssl/cert.pem;
-    ssl_certificate_key /etc/nginx/ssl/key.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers ECDHE-RSA-AES256-GCM-SHA512:DHE-RSA-AES256-GCM-SHA512:ECDHE-RSA-AES256-GCM-SHA384:DHE-RSA-AES256-GCM-SHA384;
-    ssl_prefer_server_ciphers off;
-
-    # Root directory
-    root /home/frappe/frappe-bench/sites;
-    index index.html;
-
-    # Security
-    client_max_body_size 50M;
-    client_body_buffer_size 128k;
-
-    # Frappe specific locations
-    location / {
-        proxy_pass http://frappe:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $server_name;
-        
-        # WebSocket support
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        
-        # Timeouts
-        proxy_connect_timeout 600s;
-        proxy_send_timeout 600s;
-        proxy_read_timeout 600s;
-        send_timeout 600s;
-    }
-
-    # Rate limiting for API
-    location /api/ {
-        limit_req zone=api burst=20 nodelay;
-        proxy_pass http://frappe:8000;
-        # ... same proxy settings as above
-    }
-
-    # Rate limiting for login
-    location /login {
-        limit_req zone=login burst=5 nodelay;
-        proxy_pass http://frappe:8000;
-        # ... same proxy settings as above
-    }
-
-    # Static files
-    location /assets/ {
-        alias /home/frappe/frappe-bench/sites/assets/;
-        expires 1y;
-        add_header Cache-Control "public, immutable";
-    }
-
-    # Health check
-    location /health {
-        access_log off;
-        return 200 "healthy\n";
-        add_header Content-Type text/plain;
-    }
-}
-```
-
-### 28.3 Production Security Hardening
-
-## Security Configuration
-
-### Site Security Settings
-
-```python
-# site_config.json
-{
-    "developer_mode": 0,
-    "maintenance_mode": 0,
-    "disable_signup": 1,
-    "restrict_domain_setup": 1,
-    "enable_two_factor_auth": 1,
-    "force_two_factor_auth": 0,
-    "session_expiry": 14400,
-    "allow_password_reset": 1,
-    "password_reset_expiry": 3600,
-    "restrict_ip_login": 0,
-    "allowed_ips": [],
-    "enable captcha": 1,
-    "backup_limit": 5,
-    "auto_account_deletion": 0,
-    "suspend_auto_account_deletion": 0
-}
-```
-
-### Database Security
-
-```sql
--- Create dedicated database user
-CREATE USER 'frappe'@'%' IDENTIFIED BY 'strong_password';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON `frappe_%`.* TO 'frappe'@'%';
-FLUSH PRIVILEGES;
-
--- Remove test database
-DROP DATABASE IF EXISTS test;
-
--- Remove anonymous users
-DELETE FROM mysql.user WHERE User='';
-FLUSH PRIVILEGES;
-```
-
-### Firewall Configuration
-
-```bash
-# UFW firewall rules
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow ssh
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw enable
-```
-
-### SSL/TLS Configuration
-
-```bash
-# Generate SSL certificate with Let's Encrypt
-certbot --nginx -d erp.example.com
-
-# Auto-renewal setup
-echo "0 12 * * * /usr/bin/certbot renew --quiet" | crontab -
-```
-
-### 28.4 Monitoring and Logging
-
-## Application Monitoring
-
-### Health Check Script
-
-```python
-# health_check.py
-import requests
-import sys
-import time
-
-def check_health():
-    """Check application health"""
-    try:
-        # Check main application
-        response = requests.get('http://localhost:8000/api/method/version', timeout=10)
-        if response.status_code != 200:
-            return False, "Application not responding"
-        
-        # Check database connectivity
-        import frappe
-        frappe.init('site1.local')
-        frappe.connect()
-        frappe.db.sql("SELECT 1")
-        frappe.destroy()
-        
-        return True, "All systems healthy"
-    except Exception as e:
-        return False, str(e)
-
-if __name__ == "__main__":
-    healthy, message = check_health()
-    if not healthy:
-        print(f"UNHEALTHY: {message}")
-        sys.exit(1)
-    else:
-        print(f"HEALTHY: {message}")
-        sys.exit(0)
-```
-
-### Prometheus Metrics
-
-```python
-# metrics.py
-from prometheus_client import Counter, Histogram, Gauge, start_http_server
-import frappe
-
-# Define metrics
-REQUEST_COUNT = Counter('frappe_requests_total', 'Total requests', ['method', 'endpoint'])
-REQUEST_DURATION = Histogram('frappe_request_duration_seconds', 'Request duration')
-ACTIVE_USERS = Gauge('frappe_active_users', 'Number of active users')
-DB_CONNECTIONS = Gauge('frappe_db_connections', 'Database connections')
-
-@REQUEST_DURATION.time()
-def track_request():
-    """Track request metrics"""
-    REQUEST_COUNT.labels(method='GET', endpoint='/api/method/version').inc()
-    ACTIVE_USERS.set(len(frappe.db.get_all('User', filters={'enabled': 1})))
-    DB_CONNECTIONS.set(frappe.db.connection_pool_size)
-
-# Start metrics server
-start_http_server(8001)
-```
-
-### Log Management
-
-```yaml
-# docker-compose.logging.yml
-version: '3.8'
-
-services:
-  frappe:
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-    
-  # ELK Stack for log aggregation
-  elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:7.15.0
-    environment:
-      - discovery.type=single-node
-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
-    volumes:
-      - elasticsearch-data:/usr/share/elasticsearch/data
-
-  logstash:
-    image: docker.elastic.co/logstash/logstash:7.15.0
-    volumes:
-      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
-    depends_on:
-      - elasticsearch
-
-  kibana:
-    image: docker.elastic.co/kibana/kibana:7.15.0
-    ports:
-      - "5601:5601"
-    environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-    depends_on:
-      - elasticsearch
-
-volumes:
-  elasticsearch-data:
-```
-
-### 28.5 Backup and Disaster Recovery
-
-## Automated Backup Strategy
-
-### Backup Script
-
-```bash
-#!/bin/bash
-# backup.sh
-
-BACKUP_DIR="/home/frappe/backups"
-SITE_NAME="site1.local"
-DATE=$(date +%Y%m%d_%H%M%S)
-RETENTION_DAYS=30
-
-# Create backup directory
-mkdir -p $BACKUP_DIR
-
-# Database backup
-bench --site $SITE_NAME backup --with-files --backup-path $BACKUP_DIR
-
-# Compress old backups
-find $BACKUP_DIR -name "*.sql.gz" -mtime +7 -exec gzip {} \;
-
-# Remove old backups
-find $BACKUP_DIR -name "*" -mtime +$RETENTION_DAYS -delete
-
-# Upload to cloud storage (optional)
-if command -v aws &> /dev/null; then
-    aws s3 sync $BACKUP_DIR s3://my-frappe-backups/$SITE_NAME/
-fi
-
-echo "Backup completed: $DATE"
-```
-
-### Cron Job Configuration
-
-```bash
-# Add to crontab
-# Daily backup at 2 AM
-0 2 * * * /home/frappe/backup.sh >> /var/log/frappe-backup.log 2>&1
-
-# Weekly database optimization
-0 3 * * 0 /home/frappe/optimize_db.sh >> /var/log/frappe-maintenance.log 2>&1
-
-# Monthly log rotation
-0 4 1 * * /home/frappe/rotate_logs.sh >> /var/log/frappe-maintenance.log 2>&1
-```
-
-### Disaster Recovery Plan
-
-```bash
-#!/bin/bash
-# disaster_recovery.sh
-
-SITE_NAME="site1.local"
-BACKUP_FILE=$1
-
-if [ -z "$BACKUP_FILE" ]; then
-    echo "Usage: $0 <backup_file>"
-    exit 1
-fi
-
-# Stop services
-docker-compose down
-
-# Restore database
-bench --site $SITE_NAME restore --with-files $BACKUP_FILE
-
-# Start services
-docker-compose up -d
-
-# Verify restoration
-bench --site $SITE_NAME doctor
-
-echo "Disaster recovery completed"
-```
-
-### 28.6 Performance Optimization
-
-## Production Performance Tuning
-
-### Database Optimization
-
-```sql
--- MySQL configuration optimizations
-[mysqld]
-# Memory settings
-innodb_buffer_pool_size = 2G
-innodb_log_file_size = 256M
-innodb_log_buffer_size = 16M
-
-# Connection settings
-max_connections = 200
-max_connect_errors = 1000
-
-# Query cache
-query_cache_type = 1
-query_cache_size = 256M
-
-# Slow query log
-slow_query_log = 1
-slow_query_log_file = /var/log/mysql/slow.log
-long_query_time = 2
-
-# InnoDB settings
-innodb_file_per_table = 1
-innodb_flush_log_at_trx_commit = 2
-innodb_flush_method = O_DIRECT
-```
-
-### Redis Optimization
-
-```conf
-# redis.conf
-# Memory settings
-maxmemory 512mb
-maxmemory-policy allkeys-lru
-
-# Persistence settings
-save 900 1
-save 300 10
-save 60 10000
-
-# Network settings
-tcp-keepalive 60
-timeout 300
-
-# Performance settings
-tcp-backlog 511
-databases 16
-```
-
-### Application Caching
-
-```python
-# cache_manager.py
-import frappe
-from functools import wraps
-
-def cache_result(expiration=3600):
-    """Decorator to cache function results"""
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            cache_key = f"{func.__name__}:{hash(str(args) + str(kwargs))}"
-            
-            # Try to get from cache
-            result = frappe.cache().get(cache_key)
-            if result is not None:
-                return result
-            
-            # Execute function and cache result
-            result = func(*args, **kwargs)
-            frappe.cache().set(cache_key, result, expires_in_sec=expiration)
-            
-            return result
-        return wrapper
-    return decorator
-
-@cache_result(expiration=1800)
-def get_customer_sales(customer):
-    """Get customer sales data with caching"""
-    return frappe.get_all("Sales Order", 
-        filters={"customer": customer, "docstatus": 1},
-        fields=["name", "grand_total", "transaction_date"]
-    )
-```
-
-### 28.7 CI/CD Pipeline
-
-## GitHub Actions Workflow
-
-```yaml
-# .github/workflows/deploy.yml
-name: Deploy to Production
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    
-    services:
-      mariadb:
-        image: mariadb:10.6
-        env:
-          MYSQL_ROOT_PASSWORD: root
-        options: >-
-          --health-cmd="mysqladmin ping"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=3
-      
-      redis:
-        image: redis:6.2
-        options: >-
-          --health-cmd="redis-cli ping"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=3
-
-    steps:
-    - uses: actions/checkout@v3
-    
-    - name: Setup Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-    
-    - name: Cache pip dependencies
-      uses: actions/cache@v3
-      with:
-        path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
-    
-    - name: Install dependencies
-      run: |
-        pip install -r requirements.txt
-    
-    - name: Run tests
-      run: |
-        bench --site test_site install-app erpnext
-        bench --site test_site migrate
-        bench --site test_site run-tests --app my_custom_app
-    
-    - name: Run linting
-      run: |
-        flake8 my_custom_app
-        black --check my_custom_app
-
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    
-    steps:
-    - uses: actions/checkout@v3
-    
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@v2
-    
-    - name: Login to Container Registry
-      uses: docker/login-action@v2
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    
-    - name: Build and push Docker image
-      uses: docker/build-push-action@v4
-      with:
-        context: .
-        push: true
-        tags: ghcr.io/${{ github.repository }}:latest
-        cache-from: type=gha
-        cache-to: type=gha,mode=max
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    
-    steps:
-    - name: Deploy to production
-      uses: appleboy/ssh-action@v0.1.5
-      with:
-        host: ${{ secrets.PROD_HOST }}
-        username: ${{ secrets.PROD_USER }}
-        key: ${{ secrets.PROD_SSH_KEY }}
-        script: |
-          cd /opt/frappe
-          docker-compose pull
-          docker-compose up -d
-          docker system prune -f
-```
+3. **Containers** — production with Docker (§28.4): the same processes, one per container
 
 ---
 
-## 🎯 **Best Practices Summary**
-
-### **Security**
-- Use HTTPS everywhere
-- Implement rate limiting
-- Regular security updates
-- Principle of least privilege
-
-### **Performance**
-- Enable caching at all levels
-- Optimize database queries
-- Use CDN for static assets
-- Monitor resource usage
-
-### **Reliability**
-- Automated backups
-- Health checks
-- Monitoring and alerting
-- Disaster recovery plan
-
-### **Scalability**
-- Horizontal scaling with containers
-- Load balancing
-- Database optimization
-- Caching strategies
-
----
-
-**💡 Pro Tip**: Always test deployment procedures in staging before applying to production. Document rollback procedures and practice disaster recovery scenarios regularly.
-
-```bash
-# Enable developer mode
-bench --site your-site set-config developer_mode 1
-
-# Disable (production)
-bench --site your-site set-config developer_mode 0
-
-# Restart after changing
-bench restart
-```
-
-### Running Frappe: Two Ways
-
-1. **`bench start`** — for development on your local machine
-   - Starts all services in your terminal
-   - Works well with `developer_mode = 1`
-   - Easy to stop with Ctrl+C
-
-2. **nginx + supervisor** — for production servers
-   - nginx handles web traffic
-   - supervisor keeps processes running 24/7
-   - More stable for real users
-
-> Never enable `developer_mode` on a live public site.
-
----
-
-## Production Setup
+## 28.2 Production Setup with Bench
 
 ### Prerequisites
 
-- Working Frappe Bench installation
-- User with sudo privileges
-- Domain name pointing to your server (for SSL)
+- A working bench with your site and apps installed
+- A user with sudo privileges
+- A domain name pointing to the server (for TLS)
 - Ubuntu/Debian
 
-### Step 1: Enable Production Mode
+### Step 1: Enable production
 
 ```bash
-# Configure production (nginx + supervisor)
+# Installs and configures nginx + supervisor for this bench
 sudo bench setup production [frappe-user]
 
-# Generate nginx config
-bench setup nginx
-
-# Configure supervisor
-bench setup supervisor
-bench setup socketio
-bench setup redis
-
-# Apply changes
-sudo supervisorctl reread
-sudo supervisorctl update
-sudo supervisorctl restart all
-
-# Fix file permissions
+# Let nginx (www-data) read the bench's files
 sudo usermod -aG [frappe-user] www-data
 sudo systemctl restart nginx
+
+# Verify all processes are running
+sudo supervisorctl status
 ```
 
-### Step 2: Add Domain and SSL
+`bench setup production` generates `config/nginx.conf` and `config/supervisor.conf` and links them into the system configuration. When you later add a site, a domain or an app, regenerate and reload:
 
 ```bash
-# Associate domain with site
-bench setup add-domain --site mysite.local example.com
+bench setup nginx
+bench setup supervisor
+sudo supervisorctl reread && sudo supervisorctl update
+sudo systemctl reload nginx
+```
 
-# Enable DNS-based multitenancy (required for multiple domains)
+### Step 2: Add a domain and TLS
+
+```bash
+# Route requests by host name (needed when sites are addressed by domain)
 bench config dns_multitenant on
 
-# Regenerate nginx config
+# Associate the domain with the site
+bench setup add-domain --site mysite.local example.com
 bench setup nginx
-sudo service nginx restart
+sudo systemctl reload nginx
 
 # Install Certbot (Let's Encrypt)
-sudo snap install core
-sudo snap refresh core
-sudo apt remove -y certbot
 sudo snap install --classic certbot
 sudo ln -sf /snap/bin/certbot /usr/bin/certbot
 
-# Generate SSL certificate
-sudo certbot --nginx
-
-# Test auto-renewal
-sudo certbot renew --dry-run
+# Obtain a certificate without letting certbot edit the nginx config
+sudo certbot certonly --nginx -d example.com
 ```
 
-### Step 3: Configure SSL in site_config.json (optional)
+`bench setup nginx` rewrites `config/nginx.conf` from scratch every time, so anything another tool edits into that file is lost on the next regeneration. Record the certificate in the site's `site_config.json` instead, and let bench generate the TLS configuration:
 
 ```json
 {
@@ -1073,7 +123,15 @@ sudo certbot renew --dry-run
 }
 ```
 
-### Recommended Production Config
+```bash
+bench setup nginx
+sudo systemctl reload nginx
+
+# Check that renewal works
+sudo certbot renew --dry-run
+```
+
+### Recommended bench configuration
 
 ```json
 {
@@ -1084,456 +142,110 @@ sudo certbot renew --dry-run
 }
 ```
 
-### Switching Back to Development
+### Deploying new code
+
+```bash
+cd ~/frappe-bench
+bench --site all backup
+bench update --pull --patch --build     # pull apps, run migrations, build assets
+# or, step by step:
+#   git -C apps/my_app pull
+#   bench setup requirements
+#   bench --site all migrate
+#   bench build --production
+#   bench restart
+```
+
+### Switching back to development
 
 ```bash
 bench disable-production
-# Or manually:
-rm config/supervisor.conf
-rm config/nginx.conf
-sudo service nginx stop
-sudo service supervisor stop
 bench setup procfile
 bench start
 ```
 
+### Firewall
+
+Only SSH and the web ports need to be reachable. MariaDB, Redis, Gunicorn (8000) and Socket.IO (9000) must not be exposed to the internet.
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow ssh
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+```
+
 ---
 
-## Encryption Key System
+## 28.3 The Encryption Key
 
-### What is the Encryption Key?
+### What it is
 
-A 32-byte base64-encoded key stored in `site_config.json` that Frappe uses to encrypt/decrypt sensitive data:
+A key stored in each site's `site_config.json` that Frappe uses to encrypt and decrypt secrets kept in the database:
 
-- API keys and secrets
-- Email passwords
-- Payment gateway credentials
-- Encrypted backup files
+- API secrets
+- Email account passwords
+- Payment gateway and other integration credentials
 
 ```json
 {
-    "encryption_key": "bhbhjhjdfjhjfbvjhfvbkfdsbkbsbdfhksbkbd="
+    "encryption_key": "<generated — never commit or share this value>"
 }
 ```
 
-### User Passwords vs Encrypted Passwords
+### User passwords vs stored credentials
 
-| Aspect | User Passwords | Service Passwords |
-|--------|----------------|-------------------|
-| Storage | Hashed (bcrypt) | Encrypted (AES) |
-| Retrieval | Cannot be retrieved | Can be decrypted |
-| Uses encryption_key | No | Yes |
-| Purpose | Authentication | Service connections |
+| Aspect | User login passwords | Service credentials (`Password` fields) |
+|--------|----------------------|------------------------------------------|
+| Storage | One-way hash (passlib: `pbkdf2_sha256` / `argon2`) | Encrypted with `encryption_key` |
+| Retrieval | Cannot be recovered | Decrypted with `get_password()` |
+| Depends on `encryption_key` | No | Yes |
 
-```python
-# User passwords — hashed, cannot be retrieved
-hashPwd = passlibctx.hash(pwd)  # bcrypt/pbkdf2
+### Why it matters for backups and migrations
 
-# Service passwords — encrypted, can be decrypted
-encrypted_pwd = encrypt(pwd)  # Uses encryption_key
-decrypted_pwd = decrypt(encrypted_pwd)  # Needs same key
-```
+A database backup contains the **encrypted** values but not the key. Restore that backup on a site with a different key and everything else works, until something needs a stored credential:
 
-### Critical: Migration and Backups
+- `bench migrate` succeeds
+- Sending email or calling an integration fails with "Encryption key is invalid!"
 
-**The encryption key is tied to all encrypted data in the database.** If you migrate a site without the original key, all encrypted values become unreadable.
+When moving a site, carry over the key — and only the key. Copying the whole `site_config.json` would also overwrite the new site's database name and password.
 
 ```bash
-# Correct migration — preserve the key
-cp sites/old-site/site_config.json sites/new-site/
+# On the old server: read the key
+bench --site old-site show-config | grep encryption_key   # or open sites/old-site/site_config.json
 
-# Restore with encryption key
-bench --site new-site restore backup.sql --encryption-key "original_key"
-```
-
-**What happens without the original key:**
-- `bench migrate` succeeds (schema changes only)
-- But at runtime: "Encryption key is invalid!" when trying to send email, use APIs, etc.
-
-### Key Rules
-
-1. **Always backup `site_config.json`** with your database backup
-2. **Never change `encryption_key`** without proper migration procedures
-3. **If lost, encrypted data cannot be recovered** — only option is to re-enter credentials
-4. **User login passwords are safe** — they're hashed, not encrypted
-
----
-
-## Docker and Containerization
-
-### Why Docker for Frappe?
-
-- **Consistency**: Same environment in dev, staging, and production
-- **Isolation**: Multiple Frappe versions on the same machine
-- **Portability**: Build once, run anywhere
-- **Scalability**: Run more containers when traffic increases
-
-### Key Docker Concepts
-
-**Image** = read-only template (blueprint)
-**Container** = running instance of an image
-
-```bash
-# Image stored on disk
-docker images
-# REPOSITORY          TAG       IMAGE ID       SIZE
-# frappe/erpnext      v16       abc123         1.2GB
-
-# Container running from image
-docker ps
-# CONTAINER ID   IMAGE                STATUS
-# def456         frappe/erpnext:v16   Up 2 hours
-```
-
-### Dockerfile for Frappe
-
-```dockerfile
-# Use specific versions for reproducible builds
-ARG PYTHON_VERSION=3.11.6
-ARG DEBIAN_BASE=bookworm
-FROM python:${PYTHON_VERSION}-slim-${DEBIAN_BASE} AS base
-
-# Environment variables
-ENV PYTHONUNBUFFERED=1
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PATH=/home/frappe/.local/bin:$PATH
-
-# Install system dependencies
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        git \
-        mariadb-client \
-        libmariadb-dev \
-        wkhtmltopdf \
-    && rm -rf /var/lib/apt/lists/*
-
-# Create frappe user
-RUN useradd -ms /bin/bash frappe
-USER frappe
-WORKDIR /home/frappe
-
-# Install bench
-RUN pip install frappe-bench
-
-# Initialize bench
-ARG FRAPPE_BRANCH=version-16
-RUN bench init --frappe-branch=${FRAPPE_BRANCH} frappe-bench
-
-WORKDIR /home/frappe/frappe-bench
-
-EXPOSE 8000
-CMD ["bench", "serve", "--port", "8000"]
-```
-
-### Layer Caching Best Practice
-
-```dockerfile
-# Bad — changes to any file invalidate pip install cache
-COPY . /app/
-RUN pip install -r requirements.txt
-
-# Good — requirements change rarely, code changes often
-COPY requirements.txt /app/
-RUN pip install -r requirements.txt
-COPY . /app/
-```
-
-### `.dockerignore`
-
-```
-.git
-.gitignore
-*.md
-.env
-.env.*
-node_modules
-__pycache__
-*.pyc
-.vscode/
-*.log
-```
-
-### ARG vs ENV
-
-```dockerfile
-# ARG: Build-time only (not available when container runs)
-ARG FRAPPE_BRANCH=version-16
-RUN bench init --frappe-branch=${FRAPPE_BRANCH} ...
-
-# ENV: Available at runtime
-ENV DB_HOST=localhost
-ENV DB_PORT=3306
-```
-
-### Multi-Stage Build
-
-```dockerfile
-# Stage 1: Build
-FROM python:3.11-slim AS builder
-RUN pip install --user frappe-bench
-# ... build steps
-
-# Stage 2: Production (smaller final image)
-FROM python:3.11-slim AS production
-COPY --from=builder /home/frappe/.local /home/frappe/.local
-# Only copy what's needed for runtime
-```
-
----
-
-## Common Issues and Fixes
-
-### `bench start` crashes — Port Conflicts
-
-```bash
-# Redis ports already in use
-# Error: TCP listening socket on 127.0.0.1:11000 is already in use
-
-# Find what's using the ports
-sudo lsof -i :11000
-sudo lsof -i :13000
-
-# Kill conflicting processes
-sudo kill <PID1> <PID2>
-
-# Clear cache and restart
-bench --site your-site clear-cache
-bench --site your-site clear-website-cache
-bench start
-```
-
-### `bench start` crashes — Corrupted Cache
-
-```bash
-bench --site your-site clear-cache
-bench --site your-site clear-website-cache
-bench start
-```
-
-### `NameError: name 'null' is not defined`
-
-```bash
-bench clear-cache
-# Or try a different browser
-```
-
-### Missing Node module error
-
-```bash
-bench setup requirements
-```
-
-### `ValueError: id must not contain ":"`
-
-Update to latest Frappe version, or manually fix `create_job_id` in `frappe/utils/backgroundjobs.py`:
-
-```python
-def create_job_id(job_id=None):
-    if not job_id:
-        job_id = str(uuid4())
-    else:
-        job_id = job_id.replace(":", "|")
-    return f"{frappe.local.site}||{job_id}"
-```
-
-### "Encryption key is invalid!" after restore
-
-```bash
-# Copy original site_config.json from backup
-cp backup/site_config.json sites/your-site/site_config.json
+# On the new server, after restoring the database
+bench --site new-site set-config encryption_key "<value from the old site>"
 bench restart
 ```
 
----
+### Rules
 
-## Expose Frappe with ngrok (Development)
-
-For testing webhooks or sharing your local dev environment:
-
-```bash
-# Install ngrok
-# https://ngrok.com/download
-
-# Expose port 8000
-ngrok http 8000
-
-# You'll get a public URL like:
-# https://abc123.ngrok.io → http://localhost:8000
-```
-
-Update your site config to allow the ngrok domain:
-
-```bash
-bench --site your-site set-config host_name "https://abc123.ngrok.io"
-```
+1. **Back up `site_config.json` together with every database backup**, stored at least as securely as the database
+2. **Never regenerate or change `encryption_key`** on a site that has data
+3. **If the key is lost, encrypted values cannot be recovered** — every stored credential must be entered again
+4. **User logins are unaffected** — they are hashes, not encrypted values
 
 ---
 
-## Webhooks
+## 28.4 Docker Deployment
 
-Webhooks allow external systems to notify your Frappe instance when events occur.
+### Why Docker for Frappe?
 
-### Creating a Webhook
+- **Consistency**: the same image runs in staging and production
+- **Isolation**: different Frappe versions on one machine
+- **Rollback**: redeploying the previous image tag restores the previous code
 
-Navigate to: Setup → Integrations → Webhook → New
+An **image** is a read-only template; a **container** is a running instance of it. A Frappe deployment uses one image and starts it several times with different commands: web server, workers, scheduler, Socket.IO.
 
-Required fields:
-- DocType
-- Document Event (Submit, Save, etc.)
-- Request URL (the endpoint to call)
-- Request Method (POST)
+Do not write a Frappe Dockerfile from scratch. The official [`frappe_docker`](https://github.com/frappe/frappe_docker) repository maintains images that already contain the right Python, Node, wkhtmltopdf, nginx and Gunicorn setup; you only tell it which apps to include.
 
-### Webhook Payload
-
-```json
-{
-    "doctype": "Sales Order",
-    "name": "SO-2024-00001",
-    "status": "Submitted",
-    "customer": "CUST-001",
-    "grand_total": 5000
-}
-```
-
-### Security: Webhook Secret
-
-Add a secret to verify the webhook came from your Frappe instance:
-
-```python
-import hmac
-import hashlib
-
-def verify_webhook(payload, signature, secret):
-    expected = hmac.new(
-        secret.encode(),
-        payload.encode(),
-        hashlib.sha256
-    ).hexdigest()
-    return hmac.compare_digest(expected, signature)
-```
-
-
----
-
-## Addendum: Source Article Insights
-
-### Production Setup Overview
-
-Frappe production mode uses three key components:
-- **Nginx** — reverse proxy, serves static files
-- **Supervisor** — manages Gunicorn, Socket.IO, and worker processes
-- **Redis** — caching and job queuing
+### Building a custom image with your app
 
 ```bash
-# Full production setup sequence (run as frappe user, not root)
-
-# 1. Setup production (configures Nginx, Supervisor, log rotation)
-sudo bench setup production [frappe-user]
-
-# 2. Generate Nginx config
-bench setup nginx
-
-# 3. Setup remaining services
-bench setup supervisor
-bench setup socketio
-bench setup redis
-
-# 4. Apply and restart
-sudo supervisorctl reread
-sudo supervisorctl update
-sudo supervisorctl restart all
-
-# 5. Fix web server permissions
-sudo usermod -aG [frappe-user] www-data
-sudo systemctl restart nginx
-
-# Verify all processes are running
-sudo supervisorctl status
-```
-
----
-
-### Domain and SSL Configuration
-
-```bash
-# Associate domain with site
-bench setup add-domain --site mysite.localhost example.com
-
-# Install Certbot
-sudo snap install --classic certbot
-sudo ln -sf /snap/bin/certbot /usr/bin/certbot
-
-# Enable DNS multitenancy (required for custom domains)
-bench config dns_multitenant on
-
-# Regenerate Nginx config
-bench setup nginx
-sudo service nginx restart
-
-# Get SSL certificate (interactive)
-sudo certbot --nginx
-
-# Test auto-renewal
-sudo certbot renew --dry-run
-
-# Regenerate Nginx after cert
-bench setup nginx
-sudo service nginx restart
-```
-
-**site_config.json with SSL paths:**
-
-```json
-{
-  "domains": [
-    {
-      "domain": "example.com",
-      "ssl_certificate": "/etc/letsencrypt/live/example.com/fullchain.pem",
-      "ssl_certificate_key": "/etc/letsencrypt/live/example.com/privkey.pem"
-    }
-  ]
-}
-```
-
----
-
-### Exposing Local Dev with ngrok
-
-ngrok tunnels external traffic to your local Frappe instance — essential for testing webhooks and payment gateway callbacks.
-
-```bash
-cd frappe-bench/
-bench pip install pyngrok
-
-# Store authtoken (get from https://dashboard.ngrok.com/authtokens)
-bench --site mysite set-config ngrok_authtoken YOUR_TOKEN
-bench --site mysite set-config http_port 8000
-
-# Start bench first
-bench start
-
-# In another terminal, start the tunnel
-bench --site mysite ngrok --bind-tls
-# → Public URL: https://abc123.ngrok.io
-```
-
-**Manual ngrok (alternative):**
-
-```bash
-ngrok authtoken YOUR_TOKEN  # one-time setup
-ngrok http 8000
-```
-
-**Free plan limitations:** Random subdomain each restart, bandwidth limits. For stable URLs, use Cloudflare Tunnel (free, no limits).
-
----
-
-### Docker Deployment
-
-**Building a custom image with your app:**
-
-```bash
-# 1. Create apps.json listing all apps to include
+# 1. List the apps to include (frappe itself is always included)
 cat > apps.json << 'EOF'
 [
   {"url": "https://github.com/frappe/erpnext", "branch": "version-15"},
@@ -1548,123 +260,180 @@ export APPS_JSON_BASE64=$(base64 -w 0 apps.json)
 git clone https://github.com/frappe/frappe_docker
 cd frappe_docker
 
-# 4. Build image
+# 4. Build the image
 docker build \
-  --no-cache \
-  --progress=plain \
   --build-arg FRAPPE_BRANCH=version-15 \
   --build-arg APPS_JSON_BASE64=$APPS_JSON_BASE64 \
   --file images/layered/Containerfile \
-  --tag myorg/my-frappe-app:latest \
+  --tag myorg/my-frappe-app:1.0.0 \
   .
 
-# 5. Push to Docker Hub
-docker login -u myorg  # use Personal Access Token as password
-docker push myorg/my-frappe-app:latest
+# 5. Push to your registry
+docker login
+docker push myorg/my-frappe-app:1.0.0
 ```
 
-**Running with Docker Compose:**
+Tag images with a version, not only `latest`: you cannot roll back to "the previous latest".
+
+For a private app repository, put a token in the URL inside `apps.json` and keep that file out of version control.
+
+### Running with Docker Compose
+
+Secrets come from an `.env` file next to `compose.yaml`. It is read by Docker Compose and must not be committed:
+
+```bash
+# .env
+DB_PASSWORD=<long random value>
+```
 
 ```yaml
-# compose.yaml — minimal production setup
+# compose.yaml
+x-app: &app
+  image: myorg/my-frappe-app:1.0.0
+  restart: unless-stopped
+  volumes:
+    - sites:/home/frappe/frappe-bench/sites
+
 services:
+  # Writes connection settings into common_site_config.json, then exits
   configurator:
-    image: myorg/my-frappe-app:latest
+    <<: *app
     restart: on-failure
     entrypoint: ["bash", "-c"]
     command: >
-      bench set-config -g db_host $DB_HOST;
-      bench set-config -g redis_cache "redis://$REDIS_CACHE";
-      bench set-config -g redis_queue "redis://$REDIS_QUEUE";
-    environment:
-      DB_HOST: db
-      REDIS_CACHE: redis-cache:6379
-      REDIS_QUEUE: redis-queue:6379
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
+      bench set-config -g db_host db;
+      bench set-config -gp db_port 3306;
+      bench set-config -g redis_cache "redis://redis-cache:6379";
+      bench set-config -g redis_queue "redis://redis-queue:6379";
+      bench set-config -g redis_socketio "redis://redis-queue:6379";
+      bench set-config -gp socketio_port 9000;
     depends_on:
       db:
         condition: service_healthy
 
+  # Gunicorn (the image's default command)
   backend:
-    image: myorg/my-frappe-app:latest
-    restart: unless-stopped
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
+    <<: *app
     depends_on:
       configurator:
         condition: service_completed_successfully
 
+  # nginx: static assets, proxy to backend and websocket. The only published port.
   frontend:
-    image: myorg/my-frappe-app:latest
+    <<: *app
     command: nginx-entrypoint.sh
     environment:
       BACKEND: backend:8000
       SOCKETIO: websocket:9000
-      FRAPPE_SITE_NAME_HEADER: $host
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
+      FRAPPE_SITE_NAME_HEADER: $$host
     ports:
       - "8080:8080"
     depends_on:
       - backend
+      - websocket
 
   websocket:
-    image: myorg/my-frappe-app:latest
+    <<: *app
     command: node /home/frappe/frappe-bench/apps/frappe/socketio.js
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
 
   queue-short:
-    image: myorg/my-frappe-app:latest
+    <<: *app
     command: bench worker --queue short,default
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+
+  queue-long:
+    <<: *app
+    command: bench worker --queue long,default,short
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
 
   scheduler:
-    image: myorg/my-frappe-app:latest
+    <<: *app
     command: bench schedule
-    volumes:
-      - sites:/home/frappe/frappe-bench/sites
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
 
   db:
     image: mariadb:10.6
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-admin}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
     healthcheck:
-      test: mysqladmin ping -h localhost --password=${DB_PASSWORD:-admin}
-      interval: 1s
-      retries: 20
+      test: mysqladmin ping -h localhost --password=$$MYSQL_ROOT_PASSWORD
+      interval: 2s
+      retries: 30
     volumes:
       - db-data:/var/lib/mysql
 
   redis-cache:
     image: redis:6.2-alpine
+    restart: unless-stopped
 
   redis-queue:
     image: redis:6.2-alpine
+    restart: unless-stopped
+    volumes:
+      - redis-queue-data:/data
 
 volumes:
   sites:
   db-data:
+  redis-queue-data:
 ```
+
+What to notice:
+
+- **Every Frappe process is present**: web, Socket.IO, two workers covering all three queues, and the scheduler. Leave one out and that part of the system silently stops — no `long` worker means long jobs queue forever; no scheduler means no scheduled jobs or email.
+- **Only `frontend` publishes a port.** The database, Redis and Gunicorn are reachable only inside the Compose network.
+- **All app containers share the `sites` volume** (site config, uploaded files, built assets). Do not bind-mount an empty host directory over `sites` or `apps`: it would hide what the image contains.
+- **MariaDB is started with utf8mb4**, which Frappe requires.
+- **The queue Redis must never evict keys.** If you set `maxmemory` on Redis, use an eviction policy such as `allkeys-lru` only on `redis-cache`. Evicting from `redis-queue` deletes queued jobs.
+- **No password appears in the file.** `${DB_PASSWORD:?...}` makes Compose refuse to start if `.env` does not define it.
+- The `multi-queue` form of `bench worker --queue a,b` and the `--mariadb-user-host-login-scope` option below are v15. For v14, use the `version-14` branch of `frappe_docker` and its compose files.
+
+### Start and create the site
 
 ```bash
-# Start everything
 docker compose up -d
+docker compose ps        # configurator should show "exited (0)", everything else "running"
 
-# Monitor site creation
-docker logs frappe_container-create-site-1 -f
-
-# Check all services
-docker compose ps
+# One-off: create the site and install the apps
+docker compose exec backend bench new-site erp.example.com \
+  --mariadb-user-host-login-scope='%' \
+  --db-root-password "<value of DB_PASSWORD from .env>" \
+  --admin-password "<choose one>" \
+  --install-app erpnext \
+  --install-app my_custom_app
 ```
 
----
+The site name must match the host name users will type, because `FRAPPE_SITE_NAME_HEADER: $$host` selects the site from the request's `Host` header. Put a TLS-terminating reverse proxy (or the Traefik/Let's Encrypt override from `frappe_docker`) in front of port 8080.
 
-### Dev Container Setup for Local Development
+### Deploying a new version
 
-Dev Containers give every developer an identical environment without installing anything locally.
+```bash
+# after building and pushing myorg/my-frappe-app:1.1.0 and updating the tag in compose.yaml
+docker compose exec backend bench --site all backup
+docker compose pull
+docker compose up -d
+docker compose exec backend bench --site all migrate
+```
+
+`migrate` is not optional: new code against an un-migrated database is the most common cause of errors after a container deploy.
+
+### Dev Container for local development
+
+Dev Containers give every developer the same environment without installing the stack locally.
 
 ```bash
 # One-time setup
@@ -1676,10 +445,10 @@ code .
 # Ctrl+Shift+P → "Dev Containers: Reopen in Container"
 ```
 
-**Inside the container:**
+**Inside the container** (development only — these are throwaway passwords):
 
 ```bash
-bench init --skip-redis-config-generation frappe-bench
+bench init --skip-redis-config-generation --frappe-branch version-15 frappe-bench
 cd frappe-bench
 
 bench set-config -g db_host mariadb
@@ -1697,8 +466,384 @@ bench start
 # Access at http://development.localhost:8000
 ```
 
-**Daily workflow:**
-1. Open VS Code → navigate to `frappe_docker`
-2. `Ctrl+Shift+P` → "Dev Containers: Reopen in Container"
-3. Open terminal → `bench start`
-4. To stop: `Ctrl+Shift+P` → "Dev Containers: Reopen Folder Locally"
+---
+
+## 28.5 Backup and Restore
+
+### Backup script (bench on the host)
+
+```bash
+#!/bin/bash
+# backup.sh
+set -euo pipefail
+
+BENCH_DIR="/home/frappe/frappe-bench"
+BACKUP_DIR="/home/frappe/backups"
+SITE_NAME="site1.local"
+RETENTION_DAYS=30
+
+mkdir -p "$BACKUP_DIR"
+cd "$BENCH_DIR"
+
+# Database + public and private files. The database dump is already gzipped.
+bench --site "$SITE_NAME" backup --with-files --backup-path "$BACKUP_DIR"
+
+# Remove backup files (not directories) older than the retention period
+find "$BACKUP_DIR" -type f -mtime +"$RETENTION_DAYS" -delete
+
+# Copy offsite
+if command -v aws &> /dev/null; then
+    aws s3 sync "$BACKUP_DIR" "s3://my-frappe-backups/$SITE_NAME/"
+fi
+
+echo "Backup completed: $(date +%Y%m%d_%H%M%S)"
+```
+
+The backup includes a copy of `site_config.json` (the `*-site_config_backup.json` file). It contains the encryption key and the database password: protect the backup location accordingly.
+
+With Docker, run the same command inside the `backend` container; the files land in the `sites` volume under `<site>/private/backups`:
+
+```bash
+docker compose exec backend bench --site all backup --with-files
+```
+
+### Scheduling
+
+Edit the frappe user's crontab with `crontab -e` and add a line. (Piping a single line into `crontab -` would replace the whole crontab, including the entries bench may have installed.)
+
+```bash
+# Daily backup at 2 AM
+0 2 * * * /home/frappe/backup.sh >> /home/frappe/backup.log 2>&1
+```
+
+### Restore
+
+The database server must be **running** to restore — do not stop the stack first.
+
+```bash
+bench --site site1.local restore /path/to/database.sql.gz \
+  --with-public-files /path/to/files.tar \
+  --with-private-files /path/to/private-files.tar
+
+bench --site site1.local migrate
+```
+
+If you restored onto a different site or server, set the original `encryption_key` (§28.3) before users log in.
+
+### Practice
+
+1. **Back up before** `bench migrate`, `bench update`, or any deploy
+2. **Test restores** on a staging server on a schedule — a backup you have never restored is not a backup
+3. **Store copies offsite**
+4. **Encrypt backups** before they leave the server
+
+---
+
+## 28.6 Monitoring and Logs
+
+### Is it up?
+
+```bash
+# Returns {"message":"pong"} when the web process and the site are reachable
+curl -fsS -H "Host: erp.example.com" http://localhost:8000/api/method/ping
+```
+
+Point your uptime monitor at `https://erp.example.com/api/method/ping`. In Docker you can use the same request as a container health check.
+
+### Are background jobs running?
+
+```bash
+bench doctor                    # scheduler status and workers per queue
+sudo supervisorctl status       # bench production setup
+docker compose ps               # Docker
+```
+
+In the desk, the **RQ Job** and **RQ Worker** lists show queued, running and failed jobs, and **Scheduled Job Log** shows what the scheduler ran.
+
+### Where the logs are
+
+| What | Where |
+|------|-------|
+| Unhandled exceptions, with traceback and user | **Error Log** DocType in the desk |
+| Web, worker and scheduler process output | `logs/` in the bench directory (bench setup), or `docker compose logs <service>` |
+| Per-site application log | `sites/<site>/logs/` |
+| nginx access and error logs | `/var/log/nginx/` |
+
+For Docker, limit the size of container logs so they cannot fill the disk:
+
+```yaml
+# add to the x-app block in compose.yaml
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+```
+
+---
+
+## 28.7 Caching Expensive Results
+
+Chapter 16 covers performance in depth. One pattern belongs here because it depends on Redis being deployed correctly: caching the result of an expensive function across all web workers.
+
+```python
+import frappe
+from frappe.utils.caching import redis_cache
+
+@redis_cache(ttl=1800)   # seconds
+def get_sales_summary(customer):
+    """Cached in Redis for 30 minutes, shared by all worker processes."""
+    return frappe.get_all(
+        "Sales Order",
+        filters={"customer": customer, "docstatus": 1},
+        fields=["count(name) as orders", "sum(grand_total) as total"],
+    )[0]
+```
+
+If you need manual control, use the wrapper's own methods, which serialise values and prefix keys with the site name:
+
+```python
+key = f"sales_summary::{customer}"
+summary = frappe.cache().get_value(key)
+if summary is None:
+    summary = compute_summary(customer)
+    frappe.cache().set_value(key, summary, expires_in_sec=1800)
+```
+
+Two things to keep in mind:
+
+- Build cache keys from the actual argument values. Python's built-in `hash()` gives different results in different processes, so a key based on it is never shared between workers.
+- The cached function above uses `frappe.get_all`, which ignores permissions. Cache it only for callers who are allowed to see the result, or include the user in the key (`@redis_cache(ttl=1800, user=True)`).
+
+---
+
+## 28.8 CI/CD
+
+### Running your app's tests in CI
+
+Tests need a real bench: MariaDB, Redis, Frappe, your app and a site. `bench new-app` (v15) generates a GitHub Actions workflow in `.github/workflows/ci.yml` that does this; use it as the starting point. Its steps are:
+
+```yaml
+# .github/workflows/ci.yml (outline)
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      redis-cache:
+        image: redis:alpine
+        ports: ["13000:6379"]
+      redis-queue:
+        image: redis:alpine
+        ports: ["11000:6379"]
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=2s --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install bench and create a bench
+        run: |
+          pip install frappe-bench
+          bench init --skip-redis-config-generation --skip-assets --frappe-branch version-15 ~/frappe-bench
+          mysql --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
+          mysql --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      - name: Install the app and create a test site
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench get-app my_custom_app $GITHUB_WORKSPACE
+          bench setup requirements --dev
+          bench new-site --db-root-password root --admin-password admin test_site
+          bench --site test_site install-app my_custom_app
+          bench build
+
+      - name: Run tests
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site set-config allow_tests true
+          bench --site test_site run-tests --app my_custom_app
+```
+
+The password `root` here belongs to a database that exists for the duration of one CI job; it is not a secret. Anything that is — registry tokens, SSH keys — goes in the repository's encrypted secrets.
+
+### Building and deploying
+
+A deploy job that runs only on `main`, after the tests pass:
+
+1. Build the image as in §28.4 and tag it with the commit SHA or release version
+2. Push it to the registry
+3. On the server: update the tag, `docker compose pull`, `docker compose up -d`, then `docker compose exec -T backend bench --site all migrate`
+
+Take a backup before step 3, and keep the previous image tag so you can roll the code back. A database that has been migrated forward cannot be "un-migrated": rolling back past a schema change means restoring the backup.
+
+---
+
+## 28.9 Common Issues and Fixes
+
+### `bench start` fails — port already in use
+
+```bash
+# Error: TCP listening socket on 127.0.0.1:11000 is already in use
+sudo lsof -i :11000
+sudo lsof -i :13000
+```
+
+Usually another bench or a previous `bench start` is still running. Stop that one (or kill the listed PIDs if it is a leftover) and start again.
+
+### Missing Node module error during build
+
+```bash
+bench setup requirements --node
+```
+
+### "Encryption key is invalid!" after a restore
+
+The site is using a different key than the one the data was encrypted with. Set the original key (§28.3):
+
+```bash
+bench --site your-site set-config encryption_key "<original value>"
+bench restart
+```
+
+### A change in code is not visible
+
+In production nothing reloads by itself. Python changes need `bench restart`; JS/CSS changes need `bench build` (Chapter 23); DocType changes need `bench migrate`.
+
+### An error that looks like a Frappe bug
+
+Update to the latest patch release of your version branch first. Do not edit files under `apps/frappe` or `apps/erpnext` on a server: the change is lost on the next update and makes that update fail.
+
+---
+
+## 28.10 Exposing a Local Site with ngrok (Development)
+
+ngrok tunnels external traffic to your local Frappe instance — useful for testing webhooks and payment gateway callbacks.
+
+```bash
+cd frappe-bench/
+bench pip install pyngrok
+
+# Store authtoken (from https://dashboard.ngrok.com/authtokens)
+bench --site mysite set-config ngrok_authtoken YOUR_TOKEN
+bench --site mysite set-config -p http_port 8000
+
+# Start bench first
+bench start
+
+# In another terminal, start the tunnel
+bench --site mysite ngrok --bind-tls
+```
+
+Or run ngrok directly:
+
+```bash
+ngrok http 8000
+```
+
+Because Frappe selects the site by host name, tell the site about the public URL:
+
+```bash
+bench --site mysite set-config host_name "https://<your-subdomain>.ngrok.io"
+```
+
+The free plan gives a new random subdomain on each start.
+
+---
+
+## 28.11 Webhooks
+
+A Frappe **Webhook** is an *outgoing* HTTP request: when a document event happens in your site, Frappe calls a URL on another system. (To let another system call *you*, write a whitelisted method — Chapter 26.)
+
+### Creating a Webhook
+
+Open the **Webhook** list → New and set:
+
+- DocType
+- Document Event (after insert, on update, on submit, …)
+- Request URL (the external endpoint)
+- Request Method
+- Webhook Data: the fields to send, or a JSON template
+
+### Example payload
+
+```json
+{
+    "doctype": "Sales Order",
+    "name": "SO-2024-00001",
+    "customer": "CUST-001",
+    "grand_total": 5000
+}
+```
+
+### Verifying the signature (on the receiving system)
+
+If you enable **Webhook Security** and set a secret, Frappe adds the header `X-Frappe-Webhook-Signature`. Its value is the **base64-encoded** HMAC-SHA256 of the request body, keyed with the secret:
+
+```python
+import base64
+import hashlib
+import hmac
+
+def verify_webhook(raw_body: bytes, signature_header: str, secret: str) -> bool:
+    expected = base64.b64encode(
+        hmac.new(secret.encode("utf8"), raw_body, hashlib.sha256).digest()
+    ).decode()
+    return hmac.compare_digest(expected, signature_header)
+```
+
+Compute it over the raw bytes received, before any JSON parsing.
+
+---
+
+## Best Practices Summary
+
+- **Separate concerns**: `developer_mode` off, production process manager on, tracebacks off
+- **Expose only the web ports**; keep the database and Redis private
+- **No secrets in images, compose files or repositories** — use `.env`/secret stores
+- **Treat the encryption key as part of every backup**
+- **Run every Frappe process**: web, Socket.IO, workers for all queues, scheduler
+- **Migrate on every deploy**, after a backup
+- **Rehearse restores**
+
+---
+
+## Exercises
+
+**Exercise 28.1 — Move a site.**
+Starting state: site A with at least one Email Account (or any document with a `Password` field) and one private file; an empty site B on another bench or in Docker.
+Acceptance criteria:
+- B contains A's documents and the private file opens.
+- The stored password on B decrypts (the email account or integration works, or `get_password()` returns the value).
+- B's `site_config.json` still has B's own `db_name` and `db_password`.
+
+**Exercise 28.2 — Find the missing process.**
+Starting state: the Compose file from §28.4 with one of `scheduler`, `queue-long` or `websocket` removed by someone else (have a colleague pick).
+Acceptance criteria:
+- Without reading the Compose file, you identify which process is missing from observable symptoms and the tools in §28.6.
+- You write down the symptom, the check that confirmed it, and restore the service.
+
+**Exercise 28.3 — A deploy that includes a schema change.**
+Starting state: version 1.0.0 of your image running with data; version 1.1.0 adds a mandatory field to a DocType and a patch that fills it.
+Acceptance criteria:
+- After the deploy, existing documents have the new field filled and the site serves requests without errors.
+- You can show the backup taken before the deploy and describe, step by step, how you would return to 1.0.0.
+
+---
+
+**Next Chapter**: ERPNext Customization — custom fields, property setters, fixtures and overrides.

@@ -53,7 +53,7 @@ class YourDocType(Document):
     @frappe.whitelist()
     def calculate_total(self, multiplier=1):
         """Called from JavaScript via frm.call()"""
-        result = self.base_amount * multiplier
+        result = self.base_amount * frappe.utils.flt(multiplier)
         self.total = result
         return result
 
@@ -65,13 +65,51 @@ class YourDocType(Document):
 ### Standalone Whitelisted Functions
 
 ```python
-# In your module file
+# your_app/utils.py
+import frappe
+
 @frappe.whitelist()
 def get_exchange_rate(from_currency, to_currency, date=None):
     """Callable from JavaScript via frappe.call()"""
-    # Your logic here
-    return rate
+    filters = {"from_currency": from_currency, "to_currency": to_currency}
+    if date:
+        filters["date"] = ["<=", date]
+    # get_list applies the caller's permissions; get_all would not
+    rows = frappe.get_list(
+        "Currency Exchange", filters=filters, fields=["exchange_rate"],
+        order_by="date desc", limit_page_length=1,
+    )
+    return rows[0].exchange_rate if rows else None
 ```
+
+### Whitelisting Is Not Authorisation
+
+`@frappe.whitelist()` answers one question: *may this function be called over HTTP by a logged-in user?* It does **not** check what that user is allowed to see or change. Every whitelisted function is reachable by every logged-in user, including website (portal) users, with any arguments they choose. Authorisation is your code's job:
+
+| Need | Use |
+|------|-----|
+| Read a list on behalf of the user | `frappe.get_list(...)` — applies role permissions, user permissions and `permission_query_conditions` |
+| Read without permission checks (system code only) | `frappe.get_all(...)` — never return its result straight from a whitelisted function |
+| Check one document | `doc.check_permission("write")` or `frappe.has_permission(doctype, "write", doc=name, throw=True)` |
+| Restrict to roles | `frappe.only_for("System Manager")` |
+| Restrict the HTTP verb | `@frappe.whitelist(methods=["POST"])` |
+| Allow callers who are not logged in | `@frappe.whitelist(allow_guest=True)` — treat every argument as hostile and add `@rate_limit` |
+
+```python
+@frappe.whitelist(methods=["POST"])
+def close_ticket(name):
+    doc = frappe.get_doc("Support Ticket", name)   # get_doc does NOT check permissions
+    doc.check_permission("write")                  # so check explicitly
+    doc.status = "Closed"
+    doc.save()
+    return doc.status
+```
+
+Three rules that prevent most API security bugs:
+
+1. **Arguments arrive as strings** (or parsed JSON). Convert and validate them — `frappe.utils.cint`, `flt`, `frappe.parse_json` — before use, and never interpolate them into SQL.
+2. **Whitelisted document methods only require *read* permission.** `run_doc_method` checks that the caller can read the document, nothing more. A method that changes data must call `self.check_permission("write")` itself.
+3. **Anything that changes data should be POST-only**: `@frappe.whitelist(methods=["POST"])`.
 
 ### Calling via Postman
 
@@ -240,14 +278,9 @@ def application(request):
 - **404 errors** → "Not Found" page
 - **500 errors** → Server error with traceback (dev) or generic message (prod)
 
-### Development vs Production
+### Who Sees the Traceback
 
-```python
-# Development: full traceback shown
-# Production: traceback hidden, generic message shown
-if frappe.conf.developer_mode:
-    response["traceback"] = traceback.format_exc()
-```
+Whether a traceback is sent to the client is controlled by the **System Settings** field `allow_error_traceback` (see `is_traceback_allowed()` in `frappe/utils/response.py`), not by `developer_mode`; in v15 it is additionally limited to System Users. On a production site, switch that setting off. The traceback is always written to the Error Log and the server logs.
 
 ---
 
@@ -311,73 +344,72 @@ class UserNotFoundError(APIException):
     message = "User with ID {user_id} not found"
 ```
 
-### The `api_response_normalizer` Decorator
+### The `api_response` Decorator
+
+Two things matter more than the response shape:
+
+- Frappe commits the database transaction at the end of a successful write request and rolls back when an exception escapes. A decorator that **catches** an exception makes the request look successful, so it must roll back itself.
+- Only catch your own `APIException`. Frappe's exceptions (`PermissionError`, `ValidationError`, `DoesNotExistError`, …) already map to the right HTTP status; let them, and anything unexpected, propagate to Frappe's handler.
 
 ```python
 # api.py
 from functools import wraps
-from .exceptions import APIException, MethodNotAllowedError
 
-def api_response_normalizer(request_method=None, success_message=None):
+import frappe
+from .exceptions import APIException, MissingFieldError
+
+def api_response(success_message=None):
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             try:
-                # Validate HTTP method if specified
-                if request_method:
-                    actual = getattr(frappe.request, 'method', '').upper()
-                    if actual and actual != request_method.upper():
-                        raise MethodNotAllowedError(
-                            expected_method=request_method,
-                            actual_method=actual
-                        )
-                
-                result = func(*args, **kwargs)
-                
-                # Build success response
-                frappe.local.response.update({
-                    "success": True,
-                    "message": success_message or "Request completed successfully",
-                    "data": result
-                })
-                frappe.local.response["http_status_code"] = 200
-                
+                # frappe.call passes only the keyword arguments func declares
+                result = frappe.call(func, *args, **kwargs)
             except APIException as e:
+                frappe.db.rollback()          # undo partial writes
                 frappe.local.response.update(e.to_dict())
                 frappe.local.response["http_status_code"] = e.http_status_code
-            except Exception as e:
-                api_exc = APIException(str(e))
-                frappe.local.response.update(api_exc.to_dict())
-                frappe.local.response["http_status_code"] = 500
-        
+                return None
+            # Any other exception propagates: Frappe rolls back and sets the status
+
+            frappe.local.response.update({
+                "success": True,
+                "message": success_message or "Request completed successfully",
+                "data": result,
+            })
+            return None
+
         return wrapper
     return decorator
 ```
 
 ### Usage Examples
 
+The HTTP verb is enforced by `frappe.whitelist(methods=[...])`, which must be the outermost decorator:
+
 ```python
-@frappe.whitelist()
-@api_response_normalizer(request_method="POST")
-def create_user():
-    data = frappe.form_dict
-    
-    if not data.get('username'):
-        raise MissingFieldError(placeholder="username")
-    
-    if not data.get('email'):
+@frappe.whitelist(methods=["POST"])
+@api_response(success_message="Contact created")
+def create_contact(first_name=None, email=None):
+    if not first_name:
+        raise MissingFieldError(placeholder="first_name")
+    if not email:
         raise MissingFieldError(placeholder="email")
-    
-    # Create user logic...
-    return {"id": 1, "username": data['username']}
+
+    contact = frappe.new_doc("Contact")
+    contact.first_name = first_name
+    contact.append("email_ids", {"email_id": email, "is_primary": 1})
+    contact.insert()   # insert() checks the caller's create permission
+
+    return {"name": contact.name}
 ```
 
 **Success response:**
 ```json
 {
     "success": true,
-    "message": "Request completed successfully",
-    "data": {"id": 1, "username": "john"}
+    "message": "Contact created",
+    "data": {"name": "Jane"}
 }
 ```
 
@@ -387,24 +419,16 @@ def create_user():
     "success": false,
     "http_status": 400,
     "error_code": "400-001",
-    "message": "Field username is required"
+    "message": "Field first_name is required"
 }
 ```
 
-**Error response (wrong method):**
-```json
-{
-    "success": false,
-    "http_status": 405,
-    "error_code": "405-001",
-    "message": "Method not allowed. Expected POST but received GET"
-}
-```
+A request with the wrong HTTP verb is rejected by Frappe before your function runs.
 
 ### Custom Exception with Additional Data
 
 ```python
-class ValidationError(APIException):
+class InvalidPayloadError(APIException):
     http_status_code = 422
     error_code = "422-001"
     message = "Validation failed"
@@ -420,7 +444,7 @@ class ValidationError(APIException):
         return response
 
 # Usage
-raise ValidationError(
+raise InvalidPayloadError(
     errors=[
         {"field": "email", "message": "Invalid email format"},
         {"field": "password", "message": "Password too short"}
@@ -432,178 +456,17 @@ raise ValidationError(
 
 ## Best Practices
 
-1. **Always whitelist** methods that need to be called from the client
-2. **Use `frappe.throw`** for user-facing errors, not bare `raise`
-3. **Use specific exception types** — `DoesNotExistError` for 404, `PermissionError` for 403
-4. **Control response structure** with `frappe.local.response` for custom APIs
-5. **Remove the default `message` wrapper** when building custom response structures
-6. **Use the decorator pattern** for consistent API responses across endpoints
-7. **Never expose tracebacks** in production — use `frappe.conf.developer_mode` check
-
-
----
-
-## 📌 Addendum: Controlling API Response Body in Frappe
-
-### The Two Response Objects
-
-`frappe.local.response` is the actual response object (thread-local dictionary).
-`frappe.response` is a LocalProxy shortcut to `frappe.local.response`.
-
-These are equivalent:
-```python
-frappe.response["message"] = "Hello"
-frappe.local.response["message"] = "Hello"
-```
-
-### Default Behavior
-
-By default, Frappe wraps return values in a `message` field:
-
-```python
-@frappe.whitelist()
-def my_api():
-    return "Hello World"
-# Response: {"message": "Hello World"}
-```
-
-### Custom Response Structure
-
-```python
-@frappe.whitelist()
-def custom_api():
-    try:
-        result = {"status": "success", "data": [...]}
-        
-        frappe.local.response["http_status_code"] = 200
-        frappe.local.response["result"] = result
-        frappe.local.response.pop("message", None)  # Remove default wrapper
-        
-    except Exception as e:
-        frappe.local.response["http_status_code"] = 500
-        frappe.local.response["error"] = str(e)
-        frappe.local.response.pop("message", None)
-```
-
-### HTTP Status Codes
-
-```python
-frappe.local.response["http_status_code"] = 200  # Success
-frappe.local.response["http_status_code"] = 400  # Bad Request
-frappe.local.response["http_status_code"] = 401  # Unauthorized
-frappe.local.response["http_status_code"] = 403  # Forbidden
-frappe.local.response["http_status_code"] = 404  # Not Found
-frappe.local.response["http_status_code"] = 500  # Internal Server Error
-```
-
-### Response Types
-
-```python
-# JSON (default)
-frappe.local.response["type"] = "json"
-
-# File download
-frappe.local.response["type"] = "download"
-frappe.local.response["filename"] = "report.pdf"
-frappe.local.response["filecontent"] = pdf_content
-
-# Redirect
-frappe.local.response["type"] = "redirect"
-frappe.local.response["location"] = "/app/success-page"
-
-# CSV
-frappe.local.response["type"] = "csv"
-
-# PDF
-frappe.local.response["type"] = "pdf"
-```
-
-### Common Patterns
-
-```python
-# Pattern 1: Standard Frappe response (auto-wrapped in "message")
-@frappe.whitelist()
-def get_items():
-    return frappe.get_all("Item", fields=["name", "item_name"])
-# Response: {"message": [{"name": "ITEM-001", ...}]}
-
-# Pattern 2: Custom JSON structure
-@frappe.whitelist()
-def get_items_custom():
-    items = frappe.get_all("Item", fields=["name", "item_name"])
-    frappe.local.response["http_status_code"] = 200
-    frappe.local.response["items"] = items
-    frappe.local.response["total"] = len(items)
-    frappe.local.response.pop("message", None)
-# Response: {"items": [...], "total": 5}
-
-# Pattern 3: Error response
-@frappe.whitelist()
-def api_with_validation():
-    if not frappe.form_dict.get("required_field"):
-        frappe.local.response["http_status_code"] = 400
-        frappe.local.response["error"] = "Required field is missing"
-        frappe.local.response.pop("message", None)
-        return
-
-# Pattern 4: File download
-@frappe.whitelist()
-def download_report():
-    pdf_content = generate_pdf()
-    frappe.local.response["type"] = "download"
-    frappe.local.response["filename"] = "report.pdf"
-    frappe.local.response["filecontent"] = pdf_content
-```
-
-### The LocalProxy Pattern
-
-`frappe.response` is a `LocalProxy` — a lazy accessor that provides thread-safe access to thread-local data. Each HTTP request gets its own isolated `frappe.local`, preventing data leakage between concurrent requests.
-
-```python
-# Verify the types
-print(type(frappe.response))        # <class 'werkzeug.local.LocalProxy'>
-print(type(frappe.local.response))  # <class 'frappe.types.frappedict._dict'>
-```
-
-### Frappe API Patterns
-
-```python
-# Whitelisted method (accessible via /api/method/)
-@frappe.whitelist()
-def my_method():
-    return "result"
-
-# Allow guest access
-@frappe.whitelist(allow_guest=True)
-def public_api():
-    return "public data"
-
-# REST API for DocTypes (automatic)
-# GET    /api/resource/Customer
-# POST   /api/resource/Customer
-# GET    /api/resource/Customer/CUST-001
-# PUT    /api/resource/Customer/CUST-001
-# DELETE /api/resource/Customer/CUST-001
-
-# Call via JavaScript
-frappe.call({
-    method: "my_app.api.my_method",
-    args: {param: "value"},
-    callback: function(r) {
-        console.log(r.message);
-    }
-});
-
-// Or with xcall (returns Promise)
-frappe.xcall("my_app.api.my_method", {param: "value"}).then(result => {
-    console.log(result);
-});
-```
-
+1. **Whitelist deliberately** — and check permissions inside every whitelisted function
+2. **Use `frappe.get_list`, not `frappe.get_all`**, for data returned to the caller
+3. **Restrict verbs** with `@frappe.whitelist(methods=[...])`; make writes POST-only
+4. **Use `frappe.throw` with a specific exception type** for user-facing errors — `DoesNotExistError` for 404, `PermissionError` for 403
+5. **If you use custom exceptions and a response decorator, roll back** when you swallow an exception, and never catch Frappe's own
+6. **Control response structure** with `frappe.local.response` only when a client needs a fixed contract
+7. **Switch off `allow_error_traceback`** in System Settings on production sites
 
 ---
 
-## 📌 Addendum: Frappe API — REST vs RPC, Authentication, and Architecture
+## REST vs RPC, Authentication, and Query Parameters
 
 ### REST vs RPC: The Core Distinction
 
@@ -626,9 +489,7 @@ Do you need real-time updates?
 
 ### API Versioning
 
-Frappe supports two API versions:
-
-**V1 (Legacy):**
+**`/api/...` (v14 and v15)** — the API every Frappe version supports:
 ```
 GET    /api/resource/<DocType>              # List
 POST   /api/resource/<DocType>              # Create
@@ -639,18 +500,20 @@ GET    /api/method/<method_path>            # Call function
 POST   /api/method/<method_path>            # Call function
 ```
 
-**V2 (Current — better structured responses):**
+**`/api/v2/...` (v15 and later only)** — defined in `frappe/api/v2.py`, which does not exist in v14:
 ```
 GET    /api/v2/document/<DocType>                        # List
 POST   /api/v2/document/<DocType>                        # Create
-GET    /api/v2/document/<DocType>/<name>                 # Read
-PATCH  /api/v2/document/<DocType>/<name>                 # Partial update
-DELETE /api/v2/document/<DocType>/<name>                 # Delete
+GET    /api/v2/document/<DocType>/<name>/                # Read
+PATCH  /api/v2/document/<DocType>/<name>/                # Update (PUT also accepted)
+DELETE /api/v2/document/<DocType>/<name>/                # Delete
 GET    /api/v2/document/<DocType>/<name>/copy            # Copy
 GET    /api/v2/doctype/<DocType>/meta                    # Get metadata
 GET    /api/v2/doctype/<DocType>/count                   # Count
 GET    /api/v2/method/<method_path>                      # Call function
 ```
+
+If your integration must run on both v14 and v15, use the `/api/resource` and `/api/method` routes.
 
 ### Authentication Methods
 
@@ -705,33 +568,9 @@ Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `like`, `not like`, `in`, `not in`, 
 ?group_by=customer
 ```
 
-### WebSocket (Real-time)
+### Real-time
 
-Frappe uses Socket.IO for real-time communication:
-
-```python
-# Server → Client
-frappe.publish_realtime(
-    event="my_event",
-    message={"data": "value"},
-    user=frappe.session.user
-)
-
-# Progress updates
-frappe.publish_progress(
-    percent=50,
-    title="Processing",
-    description="Halfway done"
-)
-```
-
-```javascript
-// Client listener
-frappe.realtime.on("my_event", function(data) {
-    console.log(data);
-});
-frappe.realtime.off("my_event");  // Unsubscribe
-```
+For pushing events from the server to the browser (`frappe.publish_realtime`, `frappe.realtime.on`), see Chapter 27.
 
 ### Clean API Architecture
 
@@ -774,16 +613,6 @@ def create_account(email):
     pass
 ```
 
-### Version-Compatible Import
-
-```python
-# Handle API path changes between Frappe versions
-try:
-    from frappe.api.v1 import get_request_form_data
-except ImportError:
-    from frappe.api import get_request_form_data
-```
-
 ### What Frappe Does NOT Support Natively
 
 | Protocol | Support |
@@ -797,7 +626,7 @@ except ImportError:
 
 ---
 
-## 📌 Addendum: Web Form API — Complete Reference
+## Web Form Client API
 
 ### What is `frappe.web_form`?
 
@@ -894,65 +723,48 @@ frappe.web_form.on("customer", function(field, value) {
     }
 });
 
-// Validation before save
-frappe.web_form.on("submit", function() {
-    let email = frappe.web_form.get_value("email");
-    if (email && !frappe.utils.validate_email_address(email)) {
-        frappe.msgprint("Invalid email");
+// Validation before save: return false to stop the submission
+frappe.web_form.validate = () => {
+    const email = frappe.web_form.get_value("email");
+    if (email && !frappe.utils.validate_type(email, "email")) {
+        frappe.msgprint(__("Invalid email"));
         return false;
     }
-});
+    return true;
+};
 ```
 
-### Fixing `fetch_from` in Web Forms
+`frappe.web_form.on(fieldname, handler)` only listens to field changes; there is no `"submit"` event on it. Use `frappe.web_form.validate` for pre-submit checks, and repeat every check on the server — client-side validation can be bypassed.
 
-`fetch_from` doesn't work in Web Forms because they use `FieldGroup` instead of `Form`. Fix with a client script:
+---
 
-```javascript
-frappe.ready(function() {
-    setTimeout(setupChildTableFetchFrom, 2000);
-});
+## Exercises
 
-function setupChildTableFetchFrom() {
-    if (!frappe.web_form.fields_dict) return;
-
-    Object.keys(frappe.web_form.fields_dict).forEach(fieldname => {
-        const field = frappe.web_form.fields_dict[fieldname];
-        if (field?.df?.fieldtype !== "Table" || !field.df.fields) return;
-
-        const linkFields = field.df.fields.filter(f => f.fieldtype === "Link");
-        linkFields.forEach(linkField => {
-            const fetchFields = field.df.fields.filter(f =>
-                f.fetch_from?.startsWith(linkField.fieldname + ".")
-            );
-            if (!fetchFields.length) return;
-
-            const selector = `[data-fieldname="${fieldname}"]`;
-            $(document).on("change blur", `${selector} input[data-fieldname="${linkField.fieldname}"]`, function() {
-                const value = $(this).val()?.trim();
-                const rowIndex = $(this).closest("[data-idx]").attr("data-idx");
-                if (!value) return;
-
-                const sourceFields = [...new Set(fetchFields.map(f => f.fetch_from.split(".")[1]))];
-                frappe.call({
-                    method: "frappe.client.get_value",
-                    args: { doctype: linkField.options, fieldname: sourceFields.join(","), filters: { name: value } },
-                    callback: (r) => {
-                        if (r.message) {
-                            fetchFields.forEach(ff => {
-                                const src = ff.fetch_from.split(".")[1];
-                                if (r.message[src]) {
-                                    $(`${selector} [data-idx="${rowIndex}"] [data-fieldname="${ff.fieldname}"]`)
-                                        .val(r.message[src]).trigger("change");
-                                }
-                            });
-                        }
-                    }
-                });
-            });
-        });
-    });
-}
+**Exercise 26.1 — Close the hole.**
+Starting state: this endpoint, on a site with two users who each own some ToDo records:
+```python
+@frappe.whitelist()
+def my_todos(owner):
+    return frappe.get_all("ToDo", filters={"owner": owner}, fields=["name", "description"])
 ```
+Acceptance criteria:
+- A logged-in user can no longer read another user's ToDos by passing a different `owner`.
+- An Administrator still can.
+- A test calls the function as each user (`frappe.set_user`) and asserts both results.
 
-**Note:** This solution only works for logged-in users. Guest users typically don't have permission to call `frappe.client.get_value`.
+**Exercise 26.2 — A write endpoint that cannot half-succeed.**
+Starting state: a whitelisted function that inserts a parent document and then a second, related document; the second insert can fail validation.
+Acceptance criteria:
+- A `GET` request to the endpoint is rejected.
+- When the second insert fails, the first document does not exist afterwards.
+- The client receives a 4xx status and a message it can show to the user, and no traceback.
+
+**Exercise 26.3 — Works on v14 and v15.**
+Starting state: a small script that reads a list of Customers through `/api/v2/document/Customer` with token authentication.
+Acceptance criteria:
+- The script returns the same data against a v14 site and a v15 site.
+- It requests only three fields, 20 rows per page, sorted by `modified` descending, and can fetch the second page.
+
+---
+
+**Next Chapter**: Real-Time Updates, UI Patterns, and Form Interactions.

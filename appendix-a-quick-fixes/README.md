@@ -1,753 +1,274 @@
-# Appendix A: Quick Fix Guides
+# Appendix A: Quick Fixes
 
-## 🎯 Purpose
+Short answers to problems Frappe developers and administrators meet often. Each entry gives the symptom, what to check, and the fix.
 
-This appendix provides quick solutions to common Frappe/ERPNext issues that developers frequently encounter. These are practical, tested solutions that can be implemented immediately to resolve problems and get your system running smoothly.
+Commands were checked against Frappe `version-15` and the current `bench` CLI. Replace `<site>` with your site name. Two rules before you start:
 
-## 📚 Quick Fix Categories
+- **Back up before any fix that changes data:** `bench --site <site> backup --with-files`.
+- **Do not repair data with ad-hoc SQL `DELETE` or `UPDATE` statements.** Deleting rows behind the framework's back leaves links and ledgers inconsistent. Fix documents through the UI, the console (`frappe.get_doc(...)`, `frappe.delete_doc(...)`) or a patch.
 
-### A.1 Common Frappe Issues
+## A.1 Sites and migration
 
-#### Issue: "Site does not exist" Error
+### "Site does not exist" / wrong site opens
 
-**Symptoms:**
-- Getting "Site does not exist" error when accessing site
-- Site not showing in bench sites list
+- List the folders in `sites/`: each site is a folder with a `site_config.json`.
+- In development, set the default site: `bench use <site>`.
+- In production, the host name in the browser must equal the site's folder name (with `dns_multitenant` on), then `bench setup nginx` and reload nginx.
 
-**Quick Fix:**
+### Migration failed
+
 ```bash
-# Check if site exists
-bench --site your-site.local doctor
-
-# Recreate site if missing
-bench new-site your-site.local
-
-# Or restore from backup
-bench --site your-site.local restore --with-files /path/to/backup.sql.gz
+bench --site <site> migrate
 ```
 
-#### Issue: Migration Failed - Duplicate Entry
+Read the **first** traceback; it names the failing patch or DocType. Fix that cause and run `migrate` again; patches that succeeded are not repeated. To re-run one patch while fixing it:
 
-**Symptoms:**
-- Migration failing with duplicate key error
-- Patch execution stopped midway
-
-**Quick Fix:**
 ```bash
-# Check what failed
-bench --site your-site.local migrate
-
-# Check duplicate records
-bench --site your-site.local console
-
-# In console:
-frappe.db.sql("SELECT name, COUNT(*) as count FROM `tabUser` GROUP BY name HAVING count > 1")
-
-# Remove duplicates (example for User table)
-frappe.db.sql("""
-    DELETE u1 FROM `tabUser` u1
-    INNER JOIN `tabUser` u2 
-    WHERE u1.name > u2.name AND u1.email = u2.email
-""")
-
-# Continue migration
-bench --site your-site.local migrate
+bench --site <site> run-patch <dotted.path.of.patch>
 ```
 
-#### Issue: Background Jobs Not Running
+### Restore a backup
 
-**Symptoms:**
-- Scheduled tasks not executing
-- Email notifications not sending
-- Reports stuck in queue
-
-**Quick Fix:**
 ```bash
-# Check worker status
-bench doctor
-
-# Restart workers
-bench restart
-
-# Clear job queue
-bench --site your-site.local console
-
-# In console:
-from frappe.queues import get_queue
-queue = get_queue('default')
-queue.empty()
-
-# Check scheduler
-bench --site your-site.local scheduler status
-
-# Enable scheduler if disabled
-bench --site your-site.local enable-scheduler
+bench --site <site> restore /path/to/database.sql.gz \
+    --with-public-files /path/to/files.tar \
+    --with-private-files /path/to/private-files.tar
 ```
 
-#### Issue: Redis Connection Failed
+Restoring replaces the site's database. Copy the `encryption_key` from the original `site_config.json` into the restored site's config, otherwise saved passwords (email accounts, integrations) cannot be decrypted.
 
-**Symptoms:**
-- Cache errors in logs
-- Slow page loading
-- Session issues
+## A.2 Background jobs and scheduler
 
-**Quick Fix:**
+### Scheduled tasks or queued jobs are not running
+
 ```bash
-# Check Redis status
-redis-cli ping
-
-# Restart Redis
-sudo systemctl restart redis
-
-# Clear Redis cache
-redis-cli flushall
-
-# Check Redis configuration
-redis-cli config get maxmemory
-redis-cli config get save
+bench doctor                              # workers online? scheduler status per site
+bench --site <site> scheduler status
+bench --site <site> show-pending-jobs
 ```
 
-### A.2 Database Issues
+- Scheduler disabled: `bench --site <site> enable-scheduler`.
+- Site in maintenance mode (the scheduler skips it): `bench --site <site> set-maintenance-mode off`.
+- No workers: in development, `bench start` must be running; in production, `sudo supervisorctl status` and `bench restart`.
+- A job fails every time: open the **RQ Job** list and the **Error Log** in Desk for the traceback.
 
-#### Issue: Database Connection Timeout
+To discard queued jobs for a site (they are lost, not postponed):
 
-**Symptoms:**
-- "Too many connections" error
-- Slow database responses
-- Connection refused errors
-
-**Quick Fix:**
 ```bash
-# Check current connections
-bench --site your-site.local mariadb
+bench --site <site> purge-jobs
+```
 
-# In MariaDB:
+## A.3 Cache and Redis
+
+### Stale data, old form layout, odd behaviour after an update
+
+```bash
+bench --site <site> clear-cache
+```
+
+This is the safe way to clear the cache. A bench's Redis instances do not listen on the default Redis port: by default the cache is on port 13000 and the job queue on 11000 (see `redis_cache` and `redis_queue` in `sites/common_site_config.json`). Avoid `redis-cli flushall`: against the queue instance it deletes every queued job.
+
+### Redis connection refused
+
+In development, Redis is started by `bench start`; check that it is running and that nothing else occupies the ports. In production, check `sudo supervisorctl status` for the Redis processes of the bench.
+
+## A.4 Database
+
+### "Too many connections"
+
+```bash
+bench --site <site> mariadb
+```
+
+```sql
 SHOW PROCESSLIST;
 SHOW STATUS LIKE 'Threads_connected';
-
-# Kill long-running queries
-KILL <process-id>;
-
-# Increase connections temporarily
-SET GLOBAL max_connections = 500;
-
-# Restart services
-bench restart
 ```
 
-#### Issue: Slow Query Performance
+Look for long-running statements and find out which report or job issues them before killing anything. Raising `max_connections` hides the cause; too many gunicorn or background workers for the database's limit is the usual one.
 
-**Symptoms:**
-- Reports taking minutes to load
-- API timeouts
-- High CPU usage
+### Slow reports and lists
 
-**Quick Fix:**
-```bash
-# Enable slow query log
-bench --site your-site.local console
+Find the slow query with the Recorder (Chapter 42), then add an index for it. In the DocType (or Customize Form) tick **Index** on the field, or in a patch:
 
-# In console:
-frappe.db.sql("SET GLOBAL slow_query_log = 'ON'");
-frappe.db.sql("SET GLOBAL long_query_time = 2");
-
-# Check slow queries
-tail -f /var/log/mysql/mysql-slow.log
-
-# Add indexes for common queries
-bench --site your-site.local console
-
-# Example: Add index for Sales Order reports
-frappe.db.sql("CREATE INDEX idx_so_date_status ON `tabSales Order`(posting_date, docstatus, company)");
+```python
+frappe.db.add_index("Sales Order", ["customer", "transaction_date"])
 ```
 
-#### Issue: Database Corruption
+Do not create indexes with raw `CREATE INDEX`: the next migration does not know about them.
 
-**Symptoms:**
-- Table doesn't exist errors
-- Data inconsistency
-- Crash on specific operations
+### Suspected corruption
 
-**Quick Fix:**
+Frappe tables are InnoDB; `REPAIR TABLE` does not apply to them. Stop writing to the site, take a backup if the database still allows it, and restore the last good backup (A.1). Then find out what happened to the server (disk full, unclean shutdown) before returning to normal operation.
+
+## A.5 Frontend
+
+### Blank page or missing styles after login
+
+1. Open the browser's developer tools and read the first error in the Console and failed requests in the Network tab.
+2. Rebuild assets and clear the cache:
+
 ```bash
-# Check table integrity
-bench --site your-site.local mariadb
-
-# In MariaDB:
-CHECK TABLE `tabSales Order`;
-REPAIR TABLE `tabSales Order`;
-
-# For severe corruption:
-bench --site your-site.local backup
-bench --site your-site.local restore --with-files /path/to/latest/backup.sql.gz
-```
-
-### A.3 Frontend Issues
-
-#### Issue: White Screen on Login
-
-**Symptoms:**
-- Blank page after login
-- JavaScript errors in console
-- Loading spinner stuck
-
-**Quick Fix:**
-```bash
-# Clear browser cache and cookies
-# In browser: Ctrl+Shift+Delete
-
-# Clear Frappe cache
-bench clear-cache
 bench build
-
-# Check for JavaScript errors
-# Open browser developer tools (F12) and check Console tab
-
-# Rebuild assets
-bench build --app your_app
+bench --site <site> clear-cache
 ```
 
-#### Issue: Form Fields Not Loading
+3. In production, `bench restart`.
 
-**Symptoms:**
-- Form fields not appearing
-- Loading indicator stuck
-- Data not populating
+### Changes to a DocType or client script do not appear
 
-**Quick Fix:**
 ```bash
-# Check DocType definition
-bench --site your-site.local console
-
-# In console:
-doc = frappe.get_doc('Your DocType', 'doc-name')
-print(doc.as_dict())
-
-# Check custom scripts
-bench --site your-site.local reload-doc
-
-# Clear cache and rebuild
-bench clear-cache
-bench build
+bench --site <site> clear-cache
 ```
 
-#### Issue: Print Format Not Working
+For a standard DocType changed in code, run `bench --site <site> migrate` so the JSON file is loaded into the database.
 
-**Symptoms:**
-- Print preview blank
-- PDF generation failed
-- Format not applied
+### PDF or print problems
 
-**Quick Fix:**
-```bash
-# Check print format exists
-bench --site your-site.local console
+- No header or footer, or broken layout: `wkhtmltopdf --version` must say "with patched qt" (Chapter 31).
+- Test a print format from the console to see the real error:
 
-# In console:
-frappe.get_doc('Print Format', 'Your Format')
-
-# Rebuild print formats
-bench build
-
-# Check Jinja syntax
-bench --site your-site.local console
-
-# Test print format
-frappe.get_print('Your DocType', 'doc-name', 'Your Format')
+```python
+frappe.get_print("Sales Invoice", "ACC-SINV-2025-00001", print_format="Standard")
 ```
 
-### A.4 Performance Issues
+## A.6 Performance and memory
 
-#### Issue: Site Running Slow
+### Site is slow
 
-**Symptoms:**
-- Page loading taking >10 seconds
-- High memory usage
-- CPU spikes
-
-**Quick Fix:**
 ```bash
-# Check system resources
 free -h
 top
-htop
-
-# Check Frappe processes
-ps aux | grep frappe
-
-# Clear cache
-bench clear-cache
-
-# Check background jobs
-bench --site your-site.local show-jobs
-
-# Restart services
-bench restart
-
-# Optimize database
-bench --site your-site.local mariadb
-
-# In MariaDB:
-OPTIMIZE TABLE `tabSales Order`;
-OPTIMIZE TABLE `tabPurchase Order`;
-```
-
-#### Issue: Memory Exhaustion
-
-**Symptoms:**
-- Out of memory errors
-- Services crashing
-- Swap space full
-
-**Quick Fix:**
-```bash
-# Check memory usage
-free -h
-ps aux --sort=-%mem | head
-
-# Clear Redis cache
-redis-cli flushall
-
-# Reduce worker count
-bench config workers_per_process 2
-bench setup supervisor
-bench restart
-
-# Increase swap space
-sudo fallocate -l 2G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
-```
-
-### A.5 File and Upload Issues
-
-#### Issue: File Upload Failed
-
-**Symptoms:**
-- Upload stuck at 100%
-- File not appearing
-- Permission denied errors
-
-**Quick Fix:**
-```bash
-# Check file permissions
-ls -la sites/your-site.local/public/files/
-
-# Fix permissions
-sudo chown -R frappe:frappe sites/your-site.local/public/files/
-sudo chmod -R 755 sites/your-site.local/public/files/
-
-# Check disk space
-df -h
-
-# Increase upload limit
-bench --site your-site.local set-config max_file_size 52428800  # 50MB
-```
-
-#### Issue: Backup Failed
-
-**Symptoms:**
-- Backup process hanging
-- Incomplete backup files
-- Permission denied
-
-**Quick Fix:**
-```bash
-# Check backup directory
-ls -la sites/your-site.local/private/backups/
-
-# Fix permissions
-sudo chown -R frappe:frappe sites/your-site.local/private/backups/
-
-# Check disk space
-df -h
-
-# Manual backup
-bench --site your-site.local backup --with-files
-
-# Verify backup
-ls -la sites/your-site.local/private/backups/*.sql.gz
-```
-
-### A.6 Email Issues
-
-#### Issue: Emails Not Sending
-
-**Symptoms:**
-- Outgoing emails stuck
-- SMTP connection errors
-- Email queue not processing
-
-**Quick Fix:**
-```bash
-# Check email queue
-bench --site your-site.local show-outgoing-emails
-
-# Test email configuration
-bench --site your-site.local email-test
-
-# Check email settings
-bench --site your-site.local console
-
-# In console:
-print(frappe.get_doc('Email Account', 'Default'))
-
-# Restart workers
-bench restart
-
-# Check logs
-tail -f sites/your-site.local/logs/email.log
-```
-
-### A.7 API and Integration Issues
-
-#### Issue: API Calls Failing
-
-**Symptoms:**
-- 403 Forbidden errors
-- API timeout
-- Invalid token errors
-
-**Quick Fix:**
-```bash
-# Check API permissions
-bench --site your-site.local console
-
-# In console:
-from frappe.permissions import get_roles
-print(get_roles())
-
-# Check API key
-frappe.get_doc('API Key', 'your-api-key')
-
-# Regenerate API key
-bench --site your-site.local generate-api-key
-
-# Check rate limiting
-bench --site your-site.local console
-
-# Clear rate limit cache
-frappe.cache().delete_keys('*rate_limit*')
-```
-
-### A.8 Development Environment Issues
-
-#### Issue: Bench Start Failed
-
-**Symptoms:**
-- Services not starting
-- Port conflicts
-- Permission errors
-
-**Quick Fix:**
-```bash
-# Check what's using port 8000
-sudo netstat -tlnp | grep :8000
-
-# Kill conflicting process
-sudo kill -9 <pid>
-
-# Check permissions
-ls -la config/
-sudo chown -R frappe:frappe config/
-
-# Start bench
-bench start
-
-# Check status
 bench doctor
+bench --site <site> show-pending-jobs
 ```
 
-#### Issue: App Installation Failed
+Decide first what is slow: one report, every page, or background jobs. Then measure with the Recorder and `monitor` (Chapter 42). Restarting (`bench restart`) clears the symptom, not the cause.
 
-**Symptoms:**
-- App not installing
-- Dependency conflicts
-- Migration errors
+### Out of memory
 
-**Quick Fix:**
+Each gunicorn worker and each background worker is a separate process with its own memory. On a small server, reduce their number in `sites/common_site_config.json` and regenerate the supervisor config:
+
 ```bash
-# Check app compatibility
-bench get-app --branch version-14 your_app
+bench config set-common-config -c gunicorn_workers 3
+bench config set-common-config -c background_workers 1
+bench setup supervisor
+sudo supervisorctl reread
+sudo supervisorctl update
+```
 
-# Force reinstall
-bench --site your-site.local uninstall-app your_app
-bench --site your-site.local install-app your_app
+## A.7 Files and backups
 
-# Check dependencies
+### File upload fails
+
+- Disk full: `df -h`.
+- File larger than the limit: the default is 10 MB. Raise it (value in bytes), and check nginx's `client_max_body_size` in the generated config:
+
+```bash
+bench --site <site> set-config max_file_size 52428800
+```
+
+- Permission denied: everything under `sites/` must belong to the user that runs the bench.
+
+### Backup fails or is incomplete
+
+```bash
+df -h
+bench --site <site> backup --with-files
+ls -la sites/<site>/private/backups/
+```
+
+A complete backup has a database dump (`*-database.sql.gz`), a site config copy, and two archives for public and private files.
+
+## A.8 Email
+
+### Emails are not going out
+
+- Open the **Email Queue** list in Desk. Status `Not Sent` means the queue is not being processed (see A.2); status `Error` shows the SMTP error on the record.
+- Check the outgoing **Email Account** (server, port, credentials, **Enable Outgoing**).
+- Email sending is a scheduled job: the scheduler must be enabled and workers must be running.
+
+## A.9 API and permissions
+
+### API call returns 401 or 403
+
+- 401: the credentials are wrong. Check the `Authorization: token <api_key>:<api_secret>` header. Keys are generated on the User form under API Access.
+- 403: the user is authenticated but not permitted. Check as that user:
+
+```python
+frappe.set_user("api-user@example.com")
+frappe.get_roles()
+frappe.has_permission("Sales Order", "read")
+```
+
+On v15 the **Permission Inspector** in Desk explains the result step by step.
+
+### A user cannot see or edit something
+
+Check, in this order: the user's roles; the DocType's permission rules for those roles (Role Permissions Manager); User Permissions restricting the user to certain records; the field's permission level. To see a user's roles:
+
+```python
+frappe.get_roles("user@example.com")
+```
+
+### Locked out
+
+```bash
+bench --site <site> set-admin-password <new-password>
+bench --site <site> set-password user@example.com <new-password>
+bench --site <site> destroy-all-sessions      # logs everyone out
+```
+
+## A.10 Development bench
+
+### `bench start` fails with "address already in use"
+
+Another bench or process holds the port.
+
+```bash
+sudo ss -tlnp | grep -E ':8000|:9000|:11000|:13000'
+```
+
+Stop the other process, or give this bench different ports in `sites/common_site_config.json`.
+
+### App will not install
+
+```bash
+bench get-app --branch version-15 <git-url>
 bench setup requirements
-
-# Manual migration
-bench --site your-site.local migrate --patch your_app_patches
+bench --site <site> install-app <app>
 ```
 
-### A.9 Security Issues
+The app's branch must match the Frappe version of the bench, and apps named in its `required_apps` must be present first.
 
-#### Issue: Permission Errors
+## A.11 Containers (frappe_docker)
 
-**Symptoms:**
-- Access denied errors
-- Role not working
-- Permission query failing
+Service names are those of `frappe_docker/compose.yaml` (Chapter 44). With the project name `frappe`:
 
-**Quick Fix:**
 ```bash
-# Check user roles
-bench --site your-site.local console
-
-# In console:
-user = frappe.get_doc('User', 'your-email@example.com')
-print([role.role for role in user.roles])
-
-# Reset permissions
-frappe.clear_cache()
-frappe.reload_doc('DocType', 'User', 'permissions')
-
-# Check role permissions
-role = frappe.get_doc('Role', 'System Manager')
-print(role.permissions)
+docker compose -p frappe ps
+docker compose -p frappe logs --tail 100 backend
+docker compose -p frappe logs --tail 100 configurator
+docker compose -p frappe exec backend bench --site <site> migrate
+docker compose -p frappe restart backend queue-short queue-long scheduler
 ```
 
-#### Issue: Login Issues
+- "Cannot connect to database" right after start: the database container was not ready when the site was created. Wait for it and retry.
+- Your app is missing after a restart: apps must be built into the image; anything installed by hand in a running container is lost when the container is recreated.
 
-**Symptoms:**
-- Can't login with correct password
-- Session expired immediately
-- Two-factor authentication problems
+## A.12 Health check script
 
-**Quick Fix:**
-```bash
-# Reset password
-bench --site your-site.local reset-password user@example.com
-
-# Clear session cache
-redis-cli flushall
-
-# Check session settings
-bench --site your-site.local console
-
-# In console:
-print(frappe.local.session.get('session_expiry'))
-
-# Reset two-factor authentication
-bench --site your-site.local console
-
-# In console:
-user = frappe.get_doc('User', 'user@example.com')
-user.enable_two_factor_auth = 0
-user.save()
-```
-
-### A.10 Docker and Container Issues
-
-#### Issue: Container Not Starting
-
-**Symptoms:**
-- Docker container failing to start
-- Port binding errors
-- Volume mounting issues
-
-**Quick Fix:**
-```bash
-# Check Docker status
-sudo systemctl status docker
-
-# Check container logs
-docker logs frappe-app
-
-# Rebuild containers
-docker-compose down
-docker-compose build --no-cache
-docker-compose up -d
-
-# Check volume mounts
-docker inspect frappe-app | grep Mounts
-```
-
-#### Issue: Database Connection in Docker
-
-**Symptoms:**
-- Can't connect to database
-- Connection refused errors
-- Network issues
-
-**Quick Fix:**
-```bash
-# Check network
-docker network ls
-docker network inspect frappe_default
-
-# Restart database container
-docker-compose restart db
-
-# Check database logs
-docker logs frappe-db
-
-# Test connection
-docker-compose exec frappe-app bench --site site1.local doctor
-```
-
----
-
-## 🎯 **Preventive Measures**
-
-### **Regular Maintenance Tasks**
-
-**Daily:**
-- Monitor system resources
-- Check error logs
-- Verify backup completion
-- Monitor job queue
-
-**Weekly:**
-- Clean up temporary files
-- Check disk space usage
-- Review slow queries
-- Update security patches
-
-**Monthly:**
-- Database optimization
-- Performance baseline review
-- Security audit
-- Backup verification
-
-### **Monitoring Scripts**
-
-**Basic Health Check:**
 ```bash
 #!/bin/bash
-# health_check.sh
+# health_check.sh - run from the bench directory
+SITE="$1"
 
-echo "=== Frappe Health Check ==="
-echo "Date: $(date)"
-echo ""
-
-# Check services
-echo "Services Status:"
+echo "=== $(date) ==="
 bench doctor
-echo ""
-
-# Check resources
-echo "System Resources:"
+bench --site "$SITE" show-pending-jobs
 free -h
-echo ""
-
-# Check disk space
-echo "Disk Usage:"
 df -h
-echo ""
-
-# Check recent errors
-echo "Recent Errors:"
-tail -n 20 sites/*/logs/*.log | grep -i error
-echo ""
-
-# Check job queue
-echo "Job Queue:"
-bench --site your-site.local show-jobs | tail -n 10
+curl -fsS "http://localhost:8000/api/method/ping" -H "Host: $SITE" || echo "web process not answering"
 ```
 
-**Automated Alerts:**
-```python
-# monitor.py
-import frappe
-import psutil
-import requests
-
-def check_system_health():
-    alerts = []
-    
-    # Check CPU
-    cpu_percent = psutil.cpu_percent(interval=1)
-    if cpu_percent > 80:
-        alerts.append(f"High CPU usage: {cpu_percent}%")
-    
-    # Check Memory
-    memory = psutil.virtual_memory()
-    if memory.percent > 85:
-        alerts.append(f"High memory usage: {memory.percent}%")
-    
-    # Check Disk
-    disk = psutil.disk_usage('/')
-    if (disk.used / disk.total) * 100 > 90:
-        alerts.append(f"Low disk space: {(disk.used / disk.total) * 100:.1f}%")
-    
-    # Check Frappe services
-    try:
-        response = requests.get('http://localhost:8000/api/method/version', timeout=5)
-        if response.status_code != 200:
-            alerts.append("Frappe application not responding")
-    except:
-        alerts.append("Frappe application unreachable")
-    
-    # Send alerts (example: email, Slack, etc.)
-    if alerts:
-        send_alerts(alerts)
-
-def send_alerts(alerts):
-    """Send alerts to monitoring system"""
-    for alert in alerts:
-        print(f"ALERT: {alert}")
-        # Add your alerting logic here
-```
-
----
-
-## 🎯 **Emergency Procedures**
-
-### **Complete System Recovery**
-
-**When to use:** System completely unresponsive
-
-**Steps:**
-```bash
-# 1. Force restart services
-sudo systemctl restart mysql
-sudo systemctl restart redis
-bench restart
-
-# 2. Check system status
-bench doctor
-
-# 3. Clear all caches
-redis-cli flushall
-bench clear-cache
-
-# 4. Verify database integrity
-bench --site your-site.local mariadb
-CHECK TABLE `tabUser`;
-
-# 5. Run full migration
-bench --site your-site.local migrate
-
-# 6. Test basic functionality
-bench --site your-site.local console
-frappe.get_doc('User', 'Administrator')
-```
-
-### **Database Recovery**
-
-**When to use:** Database corruption suspected
-
-**Steps:**
-```bash
-# 1. Stop all services
-bench stop
-
-# 2. Backup current state
-cp -r sites/your-site.local/database sites/your-site.local/database.backup
-
-# 3. Restore from last known good backup
-bench --site your-site.local restore --with-files /path/to/backup.sql.gz
-
-# 4. Verify data integrity
-bench --site your-site.local doctor
-
-# 5. Restart services
-bench start
-```
-
----
-
-**💡 Pro Tip:** Keep this appendix bookmarked for quick reference. Most issues can be resolved with these quick fixes before needing deeper troubleshooting. Always backup before applying fixes that modify data.
+`/api/method/ping` answers `{"message": "pong"}` without logging in, which makes it a suitable target for load balancer and uptime checks. Port 8000 is the web process of a default bench; behind nginx, check the public URL instead.

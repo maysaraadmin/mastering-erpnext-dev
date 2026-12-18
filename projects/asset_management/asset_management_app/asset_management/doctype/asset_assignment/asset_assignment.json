@@ -30,8 +30,8 @@
    "fieldname": "asset",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Asset",
-   "options": "Asset",
+   "label": "Tracked Asset",
+   "options": "Tracked Asset",
    "reqd": 1
   },
   {

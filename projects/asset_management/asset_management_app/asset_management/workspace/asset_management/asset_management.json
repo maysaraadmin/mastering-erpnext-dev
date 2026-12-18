@@ -15,15 +15,15 @@
   {
    "color": "Blue",
    "format": "{} Asset",
-   "label": "Asset",
-   "link_to": "Asset",
+   "label": "Tracked Asset",
+   "link_to": "Tracked Asset",
    "stats_filter": "{}",
    "type": "DocType"
   },
   {
    "color": "Green",
-   "label": "Asset Category",
-   "link_to": "Asset Category",
+   "label": "Tracked Asset Category",
+   "link_to": "Tracked Asset Category",
    "type": "DocType"
   },
   {
@@ -39,7 +39,7 @@
    "is_query_report": 0,
    "label": "Assets",
    "link_count": 0,
-   "link_to": "Asset",
+   "link_to": "Tracked Asset",
    "link_type": "DocType",
    "onboard": 1,
    "type": "Link"
@@ -47,9 +47,9 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Asset Category",
+   "label": "Tracked Asset Category",
    "link_count": 0,
-   "link_to": "Asset Category",
+   "link_to": "Tracked Asset Category",
    "link_type": "DocType",
    "onboard": 1,
    "type": "Link"
@@ -67,9 +67,9 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Asset Maintenance",
+   "label": "Tracked Asset Maintenance",
    "link_count": 0,
-   "link_to": "Asset Maintenance",
+   "link_to": "Tracked Asset Maintenance",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"

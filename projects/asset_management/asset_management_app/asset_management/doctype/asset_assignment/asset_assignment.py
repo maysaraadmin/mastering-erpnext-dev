@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Asset Assignment DocType Controller
-Chapter 11: Asset Management System
+Asset Assignment DocType Controller (Asset Management project)
 """
 
 import frappe
@@ -30,7 +29,7 @@ class AssetAssignment(Document):
 	def validate_asset_availability(self):
 		"""Check if asset is available and not simultaneously assigned"""
 		if self.asset:
-			asset_status = frappe.db.get_value('Asset', self.asset, 'status')
+			asset_status = frappe.db.get_value('Tracked Asset', self.asset, 'status')
 
 			if asset_status != 'Available' and self.is_new():
 				frappe.throw(_("Asset {0} is not available for assignment").format(self.asset))
@@ -77,18 +76,19 @@ class AssetAssignment(Document):
 	def on_submit(self):
 		"""Update asset status on assignment"""
 		if self.asset:
-			frappe.db.set_value('Asset', self.asset, 'status', 'In Use')
-			frappe.db.set_value('Asset', self.asset, 'custodian', self.employee)
+			frappe.db.set_value('Tracked Asset', self.asset, 'status', 'In Use')
+			frappe.db.set_value('Tracked Asset', self.asset, 'custodian', self.employee)
 	
 	def on_cancel(self):
 		"""Revert asset status on cancellation"""
 		if self.asset:
-			frappe.db.set_value('Asset', self.asset, 'status', 'Available')
-			frappe.db.set_value('Asset', self.asset, 'custodian', None)
+			frappe.db.set_value('Tracked Asset', self.asset, 'status', 'Available')
+			frappe.db.set_value('Tracked Asset', self.asset, 'custodian', None)
 
 @frappe.whitelist()
 def get_employee_assets(employee):
 	"""Get all assets assigned to an employee"""
+	frappe.has_permission('Asset Assignment', 'read', throw=True)
 	return frappe.get_all('Asset Assignment',
 		filters={
 			'employee': employee,

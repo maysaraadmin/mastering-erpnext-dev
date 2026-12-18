@@ -5,7 +5,7 @@
 By the end of this chapter you will understand:
 - What workflows are and when to use them
 - States, transitions, and docstatus — how they relate
-- How to create workflows via UI and programmatically
+- How to create workflows in the Workflow form
 - Role-based transition control and conditional logic
 - JavaScript and Python APIs for workflow operations
 
@@ -19,7 +19,7 @@ Without a workflow, a submittable document has three states: Draft → Submitted
 
 With a workflow, you can add intermediate states like "Pending Approval", "Under Review", "Rejected" — each mapped to one of the three underlying docstatus values (0, 1, 2).
 
-**Key rule**: Workflows only work on **submittable DocTypes** (DocTypes with `is_submittable = 1`).
+**Key rule**: A workflow can be attached to any DocType. On a non-submittable DocType every state must use docstatus 0; states with docstatus 1 or 2 require a **submittable DocType** (`is_submittable = 1`).
 
 ---
 
@@ -67,7 +67,7 @@ Each state has:
 | Only Allow Edit For | Role that can edit the document in this state |
 | Update Field | Optional field to update when entering this state |
 | Update Value | Value to set in Update Field |
-| Send Email On State | Send notification email on entering this state |
+| Send Email On State | Send notification email on entering this state (v15+) |
 
 ### Transitions
 
@@ -86,12 +86,12 @@ Each transition has:
 
 ## 19.4 Creating a Workflow via UI
 
-1. Go to **Setup → Workflow → New**
-2. Set **Document Type** (must be submittable)
+1. Open the **Workflow** list (type "Workflow" in the search bar) → **New**
+2. Set **Document Type**
 3. Set **Workflow State Field** (default: `workflow_state`)
-4. Add **States** — at minimum: one Draft state (docstatus=0) and one Approved state (docstatus=1)
-5. Add **Transitions** connecting the states
-6. Save
+4. Add **States** — at least one state with docstatus 0. Each state name must exist as a **Workflow State** record
+5. Add **Transitions** connecting the states. Each action must exist as a **Workflow Action Master** record
+6. Save. Frappe adds the `workflow_state` field to the DocType as a Custom Field
 
 ### Example: Purchase Order approval
 
@@ -113,7 +113,7 @@ Transitions:
 
 ## 19.5 Conditional Transitions
 
-The `condition` field accepts a Python expression evaluated in a sandboxed context. The `doc` variable is available as a dictionary.
+The `condition` field accepts a Python expression evaluated in a restricted context. `doc` is the document as a dict that also allows attribute access.
 
 ```python
 # Only allow approval if grand total is under 10,000
@@ -123,10 +123,33 @@ doc.grand_total < 10000
 doc.get("custom_approval_note")
 
 # Date-based condition
-frappe.utils.getdate(doc.required_by) >= frappe.utils.getdate(frappe.utils.nowdate())
+frappe.utils.get_datetime(doc.schedule_date) >= frappe.utils.now_datetime()
+
+# Only the creator may take this action
+frappe.session.user == doc.owner
+
+# Look something up
+frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "department") == "Finance"
 ```
 
-Available in the sandbox: `doc`, `frappe.db.get_value()`, `frappe.db.get_list()`, `frappe.session`, and `frappe.utils` date helpers.
+The context is deliberately small (see `get_workflow_safe_globals()` in `frappe/model/workflow.py`). Only these names exist:
+
+- `doc`
+- `frappe.db.get_value()`, `frappe.db.get_list()`
+- `frappe.session`
+- `frappe.utils.now_datetime()`, `frappe.utils.get_datetime()`, `frappe.utils.add_to_date()`, `frappe.utils.now()`
+
+Anything else — `frappe.utils.getdate`, `frappe.utils.nowdate`, `frappe.get_doc`, your own functions — is not available and the condition will fail.
+
+### Routing by amount
+
+To send large orders through an extra approval, define two transitions with the same action and mutually exclusive conditions:
+
+```
+Pending Review → [Approve] → Approved            (Purchase Manager, condition: doc.grand_total <= 10000)
+Pending Review → [Approve] → Pending CFO Review  (Purchase Manager, condition: doc.grand_total > 10000)
+Pending CFO Review → [Approve] → Approved        (CFO)
+```
 
 ---
 
@@ -160,41 +183,22 @@ pending = frappe.get_all(
 )
 ```
 
-### Auto-approve based on amount
-
-```python
-# hooks.py
-doc_events = {
-    "Purchase Order": {
-        "on_update": "my_app.workflow_logic.auto_approve_small_orders"
-    }
-}
-
-# workflow_logic.py
-def auto_approve_small_orders(doc, method):
-    if doc.grand_total >= 1000:
-        return
-    workflow_name = get_workflow_name(doc.doctype)
-    if not workflow_name:
-        return
-    transitions = get_transitions(doc)
-    approve = next((t for t in transitions if t["action"] == "Approve"), None)
-    if approve:
-        apply_workflow(doc, "Approve")
-```
-
 ### Bulk workflow operations
 
 ```python
+import json
 from frappe.model.workflow import bulk_workflow_approval
 
-# For > 20 documents this automatically queues a background job
+# docnames must be a JSON string — the function calls json.loads() on it.
+# Fewer than 20 documents are processed immediately; 20 to 500 are queued as a background job.
 bulk_workflow_approval(
-    docnames=["PO-00001", "PO-00002", "PO-00003"],
+    docnames=json.dumps(["PO-00001", "PO-00002", "PO-00003"]),
     doctype="Purchase Order",
     action="Approve",
 )
 ```
+
+`apply_workflow()` and `bulk_workflow_approval()` only offer the transitions the **current user** is allowed to take: role, condition and the self-approval setting are all checked. They are not a way to approve on someone else's behalf.
 
 ---
 
@@ -229,7 +233,8 @@ frappe.xcall("frappe.model.workflow.apply_workflow", {
 
 ```javascript
 frappe.ui.form.on("Purchase Order", {
-    // Fires before a workflow action button is clicked
+    // Fires after the user picks a workflow action, before it is applied.
+    // The chosen action is in frm.selected_workflow_action
     before_workflow_action: function(frm) {
         if (frm.doc.grand_total > 50000 && !frm.doc.custom_cfo_sign_off) {
             frappe.throw(__("CFO sign-off required for orders above 50,000"));
@@ -275,7 +280,7 @@ Draft → [Submit for Review] → Under Review → [Request Changes] → Draft
 
 1. **Plan on paper first** — draw the state diagram before touching the UI
 2. **Use meaningful state names** — "Pending Finance Review" beats "State 2"
-3. **Keep conditions simple** — complex logic belongs in a Python function, not inline
+3. **Keep conditions simple** — they can only use the names listed in §19.5; put complex rules in the controller's `validate` or `before_submit`
 4. **Test with each role** — log in as each role and verify the correct buttons appear
 5. **Use Update Field** — maintain a user-friendly `status` field alongside `workflow_state`
 6. **Don't bypass `apply_workflow()`** — setting `workflow_state` directly skips validation, comments, and notifications
@@ -294,171 +299,28 @@ Workflows add a business process layer on top of Frappe's document submission sy
 
 ---
 
-**Next Chapter**: Translations and Internationalization — making your app speak every language.
+## Exercises
 
+**Exercise 19.1 — Two-level approval.**
+Starting state: a submittable DocType with a currency field and no workflow; three users with three different roles.
+Acceptance criteria:
+- Documents below a threshold go Draft → Pending Review → Approved; documents at or above it pass through one extra state approved by the third role.
+- The creator cannot approve their own document.
+- Logging in as each role shows only the actions that role may take in each state.
+
+**Exercise 19.2 — Fix a failing condition.**
+Starting state: a transition whose condition is `frappe.utils.getdate(doc.schedule_date) >= frappe.utils.getdate(frappe.utils.nowdate())`; the action button never appears.
+Acceptance criteria:
+- The condition is rewritten using only names from §19.5.
+- The action appears for a document dated tomorrow and does not appear for one dated yesterday.
+
+**Exercise 19.3 — Bulk approve from code.**
+Starting state: 25 documents in the same pending state and a user holding the approving role.
+Acceptance criteria:
+- One call to `bulk_workflow_approval` approves all 25.
+- You can show, from the background jobs list, that the work ran in a worker and not in the request.
+- Running the same call as a user without the role approves none of them.
 
 ---
 
-## 📌 Addendum: Workflows — Complete Guide
-
-### What is a Workflow?
-
-A workflow in Frappe is a defined sequence of states and transitions that a document must follow during its lifecycle. Workflows are only applicable to **submittable DocTypes** (`is_submittable = 1`).
-
-**Key insight**: At the end of the day, every state maps to one of three docstatus values: 0 (Draft), 1 (Submitted), or 2 (Cancelled). Workflow states are just named versions of these three values.
-
-### Core Components
-
-**States** — a stage in the document's lifecycle:
-- State Name (e.g., "Pending Approval", "Approved", "Rejected")
-- Doc Status (0, 1, or 2)
-- Only Allow Edit For (role that can edit in this state)
-- Update Field / Update Value (optional field to update when entering this state)
-
-**Transitions** — how a document moves between states:
-- Action (button name shown to user, e.g., "Approve", "Reject")
-- Allowed (role that can execute this transition)
-- Next State (target state)
-- Condition (optional Python expression, e.g., `doc.grand_total > 1000`)
-
-### Document Status vs Workflow State
-
-| Field | Type | Values | Purpose |
-|-------|------|--------|---------|
-| `docstatus` | System field | 0, 1, 2 | Controls submission state |
-| `workflow_state` | Custom field | State names | Stores current workflow state name |
-| `status` | Optional custom | Any | User-friendly status field |
-
-### Default vs Custom Workflow
-
-**Default (no workflow):**
-```
-Draft (0) → Submitted (1) → Cancelled (2)
-Draft (0) → Cancelled (2)
-```
-
-**Custom workflow example:**
-```
-Draft (0) → Pending Approval (0) → Approved (1)
-                                 → Rejected (0) → Draft (0)
-Approved (1) → Cancelled (2)
-```
-
-### Workflow Rules
-
-- Cannot skip from docstatus 0 directly to docstatus 2
-- Cannot revert from docstatus 1 back to docstatus 0
-- Once cancelled (docstatus 2), no transitions are allowed
-- The first state must have docstatus = 0
-
-### Python API
-
-```python
-from frappe.model.workflow import (
-    get_workflow, get_workflow_name, get_transitions,
-    apply_workflow, can_cancel_document
-)
-
-# Get workflow for a DocType
-workflow = get_workflow("Sales Order")
-
-# Get available transitions for a document
-doc = frappe.get_doc("Sales Order", "SO-00001")
-transitions = get_transitions(doc)
-for t in transitions:
-    print(t["action"], "→", t["next_state"])
-
-# Apply a workflow action
-updated_doc = apply_workflow(doc, "Approve")
-
-# Check if document can be cancelled
-can_cancel = can_cancel_document("Sales Order")
-
-# Query documents by workflow state
-pending = frappe.get_all(
-    "Sales Order",
-    filters={"workflow_state": "Pending Approval", "docstatus": 0},
-    fields=["name", "customer", "grand_total"]
-)
-```
-
-### JavaScript API
-
-```javascript
-// Get available transitions
-frappe.workflow.get_transitions(frm.doc).then((transitions) => {
-    transitions.forEach((t) => {
-        console.log(t.action, "→", t.next_state);
-    });
-});
-
-// Apply workflow action
-frappe.xcall("frappe.model.workflow.apply_workflow", {
-    doc: frm.doc,
-    action: "Approve"
-}).then((updatedDoc) => {
-    frappe.model.sync(updatedDoc);
-    frm.refresh();
-});
-
-// Bulk workflow operations
-frappe.xcall("frappe.model.workflow.bulk_workflow_approval", {
-    docnames: ["SO-00001", "SO-00002"],
-    doctype: "Sales Order",
-    action: "Approve"
-});
-```
-
-### Form Script Integration
-
-```javascript
-frappe.ui.form.on("Sales Order", {
-    // Before workflow action is applied
-    before_workflow_action: function(frm) {
-        if (frm.doc.grand_total < 100) {
-            frappe.throw(__("Cannot approve orders less than 100"));
-        }
-    },
-    
-    // After workflow action is applied
-    after_workflow_action: function(frm) {
-        console.log("Workflow action completed");
-    }
-});
-```
-
-### Transition Conditions
-
-Conditions are Python expressions evaluated in a sandboxed environment:
-
-```python
-# Available variables: doc (as dict), frappe.session, frappe.utils
-doc.grand_total > 1000                          # Amount check
-doc.status == "Pending"                          # Status check
-frappe.session.user == doc.owner                 # Owner check
-frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "department") == "Finance"
-```
-
-### Auto-Approve Pattern
-
-```python
-# In hooks.py doc_events
-def auto_approve_small_orders(doc, method):
-    if doc.grand_total < 1000:
-        from frappe.model.workflow import get_workflow, get_transitions, apply_workflow
-        workflow = get_workflow(doc.doctype)
-        if workflow:
-            transitions = get_transitions(doc)
-            approve = next((t for t in transitions if t["action"] == "Approve"), None)
-            if approve:
-                apply_workflow(doc, "Approve")
-```
-
-### Best Practices
-
-1. **Plan before implementing** — diagram your workflow and review with stakeholders
-2. **Use meaningful state names** — "Pending Finance Review" is better than "State 2"
-3. **Test with different roles** — verify each role sees the correct actions
-4. **Use transition conditions** — for different approval paths based on amount/type
-5. **Consider the Update Field** — maintain a user-friendly `status` field alongside `workflow_state`
-6. **Always use `apply_workflow()`** — don't manually set `workflow_state` to bypass validations
+**Next Chapter**: Translations and Internationalization — making your app speak every language.

@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 from . import __version__ as app_version
 
 app_name = "asset_management_app"
@@ -10,6 +9,7 @@ app_icon = "octicon octicon-package"
 app_color = "blue"
 app_email = "info@example.com"
 app_license = "MIT"
+required_apps = ["erpnext"]
 
 # Includes in <head>
 # ------------------

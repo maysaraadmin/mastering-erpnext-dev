@@ -1,535 +1,227 @@
-# SAP Integration Architecture
+# SAP ↔ ERPNext Integration Pattern
 
-## ASCII Diagram
+This page shows how an integration with an external ERP such as SAP S/4HANA fits into
+Frappe. The Frappe side uses only standard framework features. The SAP side (service
+paths, field names, authentication) is **illustrative**: every SAP system is configured
+differently, so take those details from your SAP team, not from this page.
+
+## Components
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                        SAP-ERPNext Integration                           │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                         │
-│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐            │
-│  │    SAP      │    │   Message   │    │  ERPNext    │            │
-│  │   S/4HANA   │◀───│   Queue     │◀───│  System     │            │
-│  │             │    │  (Kafka/    │    │             │            │
-│  │  OData/IDoc │    │   RabbitMQ)  │    │  REST API   │            │
-│  └──────┬──────┘    └──────┬──────┘    └──────┬──────┘            │
-│         │                   │                   │                    │
-│         ▼                   ▼                   ▼                    │
-│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐            │
-│  │  Data       │    │  Error      │    │  Monitor    │            │
-│  │  Mapper     │    │  Handler    │    │  ing       │            │
-│  │ (Transform)  │    │ (Retry/     │    │ (Health/    │            │
-│  │             │    │  Dead       │    │  Metrics)   │            │
-│  └──────┬──────┘    └──────┬──────┘    └──────┬──────┘            │
-│         │                   │                   │                    │
-│         ▼                   ▼                   ▼                    │
-│  ┌─────────────────────────────────────────────────────────────┐        │
-│  │                 Audit Trail                       │        │
-│  │  ┌─────────┐  ┌─────────┐  ┌─────────┐     │        │
-│  │  │ SAP Log  │  │ERPNext  │  │ Sync     │     │        │
-│  │  │(IDoc/   │  │  Log    │  │ Status  │     │        │
-│  │  │ OData)   │  │         │  │ Report  │     │        │
-│  │  └─────────┘  └─────────┘  └─────────┘     │        │
-│  └─────────────────────────────────────────────────────────────┘        │
-│                                                                         │
-└─────────────────────────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    Integration Data Flows                               │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│                                                                         │
-│  SAP → ERPNext:                        ERPNext → SAP:               │
-│  ┌─────────────┐                      ┌─────────────┐              │
-│  │ Customer   │                      │ Sales       │              │
-│  │ Master     │                      │ Order       │              │
-│  │ (IDoc)     │                      │ (OData)     │              │
-│  └──────┬──────┘                      └──────┬──────┘              │
-│         │                                   │                        │
-│  ┌─────────────┐                      ┌─────────────┐              │
-│  │ Material   │                      │ Invoice     │              │
-│  │ Master     │                      │ (IDoc)     │              │
-│  │ (OData)     │                      │             │              │
-│  └─────────────┘                      └─────────────┘              │
-│                                                                         │
-│  Real-time Sync:                      Batch Sync:                    │
-│  ┌─────────────┐                      ┌─────────────┐              │
-│  │ Inventory  │                      │ Historical  │              │
-│  │ Levels     │                      │ Data        │              │
-│  │ (Webhook)   │                      │ (Scheduled)  │              │
-│  └─────────────┘                      └─────────────┘              │
-│                                                                         │
-└─────────────────────────────────────────────────────────────────────────────────┘
+        SAP S/4HANA                                   ERPNext (Frappe)
+ ┌──────────────────────┐                 ┌──────────────────────────────────────┐
+ │ OData services       │◄── HTTPS ───────┤ RQ worker: push job                  │
+ │ (create order, ...)  │     push        │   enqueued after commit from         │
+ │                      │                 │   a doc_events handler               │
+ │                      │                 │                                      │
+ │ OData services       │─── HTTPS ──────►│ RQ worker: pull job                  │
+ │ (read partners, ...) │     pull        │   started by scheduler_events        │
+ └──────────────────────┘                 │                                      │
+                                          │ Integration Request  (log per call)  │
+                                          │ custom_sap_id        (link per doc)  │
+                                          │ custom_sap_sync_status (Pending /    │
+                                          │                      Synced / Failed)│
+                                          └──────────────────────────────────────┘
 ```
-
-## Mermaid Diagram
 
 ```mermaid
-graph TB
-    subgraph "SAP S/4HANA"
-        SAP_OData[OData Services]
-        SAP_IDoc[IDoc Processing]
-        SAP_BAPI[BAPI Functions]
-        SAP_Webhook[Webhook Endpoints]
+sequenceDiagram
+    participant U as User
+    participant W as Web worker
+    participant Q as redis_queue
+    participant J as RQ worker
+    participant S as SAP OData
+
+    U->>W: submit Sales Order
+    W->>W: on_submit: status = Pending
+    W->>Q: enqueue push (after commit)
+    W-->>U: response (no waiting for SAP)
+    Q->>J: push job
+    J->>J: create Integration Request
+    J->>S: POST order
+    alt success
+        S-->>J: SAP document number
+        J->>J: custom_sap_id, status = Synced
+    else failure
+        S-->>J: error / timeout
+        J->>J: log failure, status = Failed
     end
-    
-    subgraph "Integration Layer"
-        MessageQueue[Message Queue<br/>Kafka/RabbitMQ]
-        DataMapper[Data Mapper<br/>Transform & Validate]
-        ErrorHandler[Error Handler<br/>Retry & Dead Letter]
-        Monitoring[Monitoring<br/>Health & Metrics]
-    end
-    
-    subgraph "ERPNext System"
-        ERPNext_API[REST API<br/>Frappe Framework]
-        ERPNext_DB[(Database<br/>MariaDB)]
-        ERPNext_Webhooks[Webhook Handlers]
-        ERPNext_Background[Background Jobs]
-    end
-    
-    subgraph "Audit & Logging"
-        SAP_Log[SAP Audit Log<br/>IDoc/OData]
-        ERPNext_Log[ERPNext Log<br/>Integration Logs]
-        Sync_Status[Sync Status<br/>Real-time Dashboard]
-    end
-    
-    %% SAP to ERPNext flows
-    SAP_OData --> MessageQueue
-    SAP_IDoc --> MessageQueue
-    SAP_BAPI --> MessageQueue
-    SAP_Webhook --> MessageQueue
-    
-    %% Integration processing
-    MessageQueue --> DataMapper
-    DataMapper --> ErrorHandler
-    ErrorHandler --> ERPNext_API
-    ErrorHandler --> ERPNext_Background
-    
-    %% ERPNext processing
-    ERPNext_API --> ERPNext_DB
-    ERPNext_Webhooks --> ERPNext_API
-    
-    %% ERPNext to SAP flows
-    ERPNext_API --> DataMapper
-    DataMapper --> SAP_OData
-    DataMapper --> SAP_IDoc
-    
-    %% Monitoring and logging
-    DataMapper --> Monitoring
-    ErrorHandler --> Monitoring
-    MessageQueue --> Monitoring
-    
-    SAP_OData --> SAP_Log
-    SAP_IDoc --> SAP_Log
-    ERPNext_API --> ERPNext_Log
-    Monitoring --> Sync_Status
-    
-    style SAP_OData fill:#ffecb3
-    style SAP_IDoc fill:#ffecb3
-    style ERPNext_API fill:#e8f5e8
-    style MessageQueue fill:#e3f2fd
-    style DataMapper fill:#fff3e0
+    Note over J,S: hourly scheduler job re-queues Failed documents
 ```
 
-## Integration Components Explained
+There is no message broker in this design. Frappe already has a queue (Redis + RQ) and a
+scheduler; add Kafka or RabbitMQ only if the other side requires it.
 
-### 1. SAP Components
-- **OData Services**: RESTful API for modern integration
-- **IDoc Processing**: Traditional SAP document exchange
-- **BAPI Functions**: Direct SAP business logic calls
-- **Webhook Endpoints**: Real-time event notifications
+## Design Rules
 
-### 2. Integration Layer
-- **Message Queue**: Asynchronous processing buffer
-- **Data Mapper**: Field mapping and transformation
-- **Error Handler**: Retry logic and dead letter queue
-- **Monitoring**: Health checks and performance metrics
+1. **Never call the external system inside the user's request.** Enqueue with `enqueue_after_commit=True`, so the job cannot run for a document that was rolled back.
+2. **Every document carries the other system's ID** in a custom field. That makes every operation an upsert and safe to repeat.
+3. **Every call is logged** as an Integration Request, with the payload and the response.
+4. **Failures are data, not exceptions.** Mark the document Failed and let a scheduled job retry. `frappe.enqueue` has no delayed execution, so retries come from the scheduler.
+5. **Credentials** live in a settings DocType with a Password field (read with `get_password`) or in `site_config.json`, never in code.
 
-### 3. ERPNext Components
-- **REST API**: Standard Frappe API endpoints
-- **Database**: MariaDB for data persistence
-- **Webhook Handlers**: Custom webhook processing
-- **Background Jobs**: Asynchronous task processing
+## Outbound: Push a Sales Order
 
-### 4. Audit & Logging
-- **SAP Audit Log**: Track SAP-side activities
-- **ERPNext Log**: Track ERPNext-side activities
-- **Sync Status**: Real-time synchronization dashboard
-
-## Integration Patterns
-
-### 1. Real-time Synchronization
+Prerequisite: custom fields `custom_sap_id` (Data, read only) and `custom_sap_sync_status`
+(Select: Pending, Synced, Failed) on Sales Order, created with `create_custom_fields`.
 
 ```python
-# Real-time sync implementation
-class RealTimeSynchronization:
-    """Real-time SAP-ERPNext synchronization"""
-    
-    def __init__(self):
-        self.message_queue = MessageQueue()
-        self.data_mapper = SAPDataMapper()
-        self.error_handler = ErrorHandler()
-    
-    def process_sap_idoc(self, idoc_data):
-        """Process incoming SAP IDoc"""
-        try:
-            # Transform IDoc to ERPNext format
-            erpnext_data = self.data_mapper.transform_idoc(idoc_data)
-            
-            # Validate data
-            self.validate_erpnext_data(erpnext_data)
-            
-            # Create/update ERPNext document
-            doc = frappe.get_doc(erpnext_data)
-            doc.insert(ignore_permissions=True)
-            
-            # Log successful sync
-            self.log_sync_success(idoc_data, doc.name)
-            
-        except Exception as e:
-            # Handle error and retry
-            self.error_handler.handle_error(e, idoc_data)
-    
-    def send_to_sap(self, erpnext_doc):
-        """Send ERPNext document to SAP"""
-        try:
-            # Transform to SAP format
-            sap_data = self.data_mapper.transform_to_sap(erpnext_doc)
-            
-            # Send via OData
-            response = self.call_sap_odata(sap_data)
-            
-            # Update ERPNext with SAP reference
-            erpnext_doc.db_set('sap_reference', response['id'])
-            erpnext_doc.db_set('sync_status', 'Synced')
-            
-        except Exception as e:
-            # Queue for retry
-            self.error_handler.queue_for_retry(erpnext_doc, e)
+# hooks.py
+doc_events = {
+	"Sales Order": {"on_submit": "myapp.sap.outbound.queue_push"},
+}
+scheduler_events = {
+	"hourly": ["myapp.sap.outbound.retry_failed"],
+}
 ```
-
-### 2. Batch Processing
 
 ```python
-# Batch processing for large data volumes
-class BatchProcessing:
-    """Batch processing for SAP-ERPNext integration"""
-    
-    def __init__(self):
-        self.batch_size = 100
-        self.processing_queue = Queue()
-    
-    def process_customer_master(self):
-        """Process customer master data in batches"""
-        offset = 0
-        
-        while True:
-            # Get batch from SAP
-            sap_customers = self.get_sap_customers(
-                limit=self.batch_size, 
-                offset=offset
-            )
-            
-            if not sap_customers:
-                break
-            
-            # Process batch
-            for sap_customer in sap_customers:
-                try:
-                    # Transform and create/update
-                    erpnext_customer = self.data_mapper.transform_customer(
-                        sap_customer
-                    )
-                    self.create_or_update_customer(erpnext_customer)
-                    
-                except Exception as e:
-                    self.log_batch_error(sap_customer, e)
-            
-            # Commit batch
-            frappe.db.commit()
-            offset += self.batch_size
-    
-    def get_sap_customers(self, limit, offset):
-        """Get customers from SAP via OData"""
-        url = f"{self.sap_base_url}/sap/opu/odata/sap/ZCUSTOMER_SRV"
-        params = {
-            '$top': limit,
-            '$skip': offset,
-            '$format': 'json'
-        }
-        
-        response = requests.get(url, params=params, auth=self.sap_auth)
-        response.raise_for_status()
-        
-        return response.json().get('d', {}).get('results', [])
+# myapp/sap/outbound.py
+import frappe
+import requests
+from frappe.integrations.utils import create_request_log
+
+
+def queue_push(doc, method=None):
+	doc.db_set("custom_sap_sync_status", "Pending", update_modified=False)
+	frappe.enqueue(
+		"myapp.sap.outbound.push_sales_order",
+		queue="long",
+		enqueue_after_commit=True,
+		order_name=doc.name,
+	)
+
+
+def push_sales_order(order_name):
+	doc = frappe.get_doc("Sales Order", order_name)
+	if doc.custom_sap_id:
+		return  # already in SAP: the job was queued twice
+
+	payload = build_payload(doc)
+	log = create_request_log(
+		data=payload,
+		service_name="SAP Sales Order",
+		reference_doctype=doc.doctype,
+		reference_docname=doc.name,
+	)
+
+	try:
+		response = requests.post(
+			frappe.conf.sap_base_url + frappe.conf.sap_sales_order_path,
+			json=payload,
+			auth=(frappe.conf.sap_user, frappe.conf.sap_password),
+			timeout=60,
+		)
+		response.raise_for_status()
+	except requests.RequestException as e:
+		log.handle_failure({"error": str(e)})
+		doc.db_set("custom_sap_sync_status", "Failed", update_modified=False)
+		return
+
+	result = response.json()
+	log.handle_success(result)
+	doc.db_set(
+		{"custom_sap_id": extract_sap_id(result), "custom_sap_sync_status": "Synced"},
+		update_modified=False,
+	)
+
+
+def retry_failed():
+	names = frappe.get_all(
+		"Sales Order",
+		filters={"custom_sap_sync_status": "Failed", "docstatus": 1},
+		pluck="name",
+		limit=50,
+	)
+	for name in names:
+		frappe.enqueue("myapp.sap.outbound.push_sales_order", queue="long", order_name=name)
+
+
+def build_payload(doc):
+	"""Map the Sales Order to the structure your SAP service expects (illustrative)."""
+	return {
+		"SoldToParty": frappe.db.get_value("Customer", doc.customer, "custom_sap_id"),
+		"PurchaseOrderByCustomer": doc.po_no,
+		"RequestedDeliveryDate": str(doc.delivery_date),
+		"TransactionCurrency": doc.currency,
+		"Items": [
+			{"Material": d.item_code, "RequestedQuantity": d.qty, "RequestedQuantityUnit": d.uom}
+			for d in doc.items
+		],
+	}
+
+
+def extract_sap_id(result):
+	"""Read the created document number from the response (depends on your service)."""
+	return result["SalesOrder"]
 ```
 
-### 3. Error Handling and Retry Logic
+A POST that timed out may still have created the order in SAP. Before retrying, a real
+implementation asks SAP whether an order with this ERPNext reference already exists.
+
+## Inbound: Pull Business Partners
 
 ```python
-# Comprehensive error handling
-class IntegrationErrorHandler:
-    """Error handling for SAP-ERPNext integration"""
-    
-    def __init__(self):
-        self.retry_config = {
-            'max_retries': 3,
-            'backoff_factor': 2,
-            'initial_delay': 1  # seconds
-        }
-        self.dead_letter_queue = DeadLetterQueue()
-    
-    def handle_error(self, error, data, context=None):
-        """Handle integration errors with retry logic"""
-        
-        error_type = self.classify_error(error)
-        
-        if error_type in ['network_timeout', 'temporary_failure']:
-            # Retryable error
-            self.retry_with_backoff(data, error, context)
-        elif error_type in ['data_validation', 'business_rule']:
-            # Non-retryable error
-            self.log_permanent_error(data, error, context)
-        else:
-            # Unknown error - investigate
-            self.send_alert(data, error, context)
-    
-    def retry_with_backoff(self, data, original_error, context):
-        """Retry with exponential backoff"""
-        
-        retry_count = context.get('retry_count', 0)
-        
-        if retry_count >= self.retry_config['max_retries']:
-            # Max retries reached - move to dead letter queue
-            self.dead_letter_queue.add(data, original_error)
-            return
-        
-        # Calculate delay
-        delay = (
-            self.retry_config['initial_delay'] * 
-            (self.retry_config['backoff_factor'] ** retry_count)
-        )
-        
-        # Schedule retry
-        frappe.enqueue_job(
-            'retry_integration',
-            data=data,
-            context={**context, 'retry_count': retry_count + 1},
-            queue='integration',
-            execute_after=frappe.utils.add_seconds(
-                frappe.utils.now(), delay
-            )
-        )
+# myapp/sap/inbound.py
+import frappe
+import requests
+
+
+def pull_customers():
+	"""Scheduled job. Idempotent: running it twice changes nothing."""
+	response = requests.get(
+		frappe.conf.sap_base_url + frappe.conf.sap_business_partner_path,
+		auth=(frappe.conf.sap_user, frappe.conf.sap_password),
+		timeout=120,
+	)
+	response.raise_for_status()
+
+	for partner in extract_partners(response.json()):
+		try:
+			upsert_customer(partner)
+			frappe.db.commit()
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"SAP customer {partner.get('BusinessPartner')} failed")
+
+
+def upsert_customer(partner):
+	sap_id = partner["BusinessPartner"]
+	name = frappe.db.get_value("Customer", {"custom_sap_id": sap_id})
+	customer = frappe.get_doc("Customer", name) if name else frappe.new_doc("Customer")
+	customer.custom_sap_id = sap_id
+	customer.customer_name = partner["BusinessPartnerFullName"]
+	customer.customer_type = "Company" if partner.get("BusinessPartnerCategory") == "2" else "Individual"
+	customer.save()
+
+
+def extract_partners(data):
+	"""Return the list of partner records from the response (depends on your service)."""
+	return data.get("value", [])
 ```
 
-## Data Mapping Examples
+Notes:
 
-### Customer Data Mapping
+- Address, phone and email are **not** Customer fields. They belong in `Address` and `Contact` documents linked to the customer; sync them as separate upserts.
+- One bad record must not stop the run: each record is saved in its own transaction and failures go to the Error Log. A background job owns its transaction, so committing here is correct.
+- For large volumes, page through the service and enqueue one job per page.
 
-```python
-# Customer field mapping between SAP and ERPNext
-class CustomerDataMapping:
-    """Customer data mapping between SAP and ERPNext"""
-    
-    sap_to_erpnext = {
-        # SAP field -> ERPNext field
-        'PARTNER': 'name',                    # Business Partner
-        'NAME_ORG1': 'customer_name',          # Organization Name
-        'STREET': 'address_line_1',             # Street
-        'CITY': 'city',                        # City
-        'POST_CODE1': 'pincode',                 # Postal Code
-        'COUNTRY': 'country',                    # Country
-        'TEL_NUMBER': 'phone_no',                # Phone Number
-        'SMTP_ADDR': 'email_id',                 # Email Address
-        'BP_GROUP': 'customer_group',             # Customer Group
-        'AUTH_GRP': 'territory',                  # Authorization Group
-    }
-    
-    def transform_sap_to_erpnext(self, sap_customer):
-        """Transform SAP customer to ERPNext format"""
-        
-        erpnext_customer = {}
-        
-        # Map standard fields
-        for sap_field, erpnext_field in self.sap_to_erpnext.items():
-            if sap_field in sap_customer:
-                erpnext_customer[erpnext_field] = sap_customer[sap_field]
-        
-        # Apply business logic transformations
-        erpnext_customer.update({
-            'customer_type': self.determine_customer_type(sap_customer),
-            'default_currency': self.get_default_currency(),
-            'credit_limit': self.convert_credit_limit(sap_customer.get('CREDIT_LIM')),
-            'payment_terms': self.map_payment_terms(sap_customer.get('ZTERM')),
-            'sales_team': self.map_sales_team(sap_customer.get('VKORG')),
-        })
-        
-        return erpnext_customer
-    
-    def determine_customer_type(self, sap_customer):
-        """Determine customer type based on SAP data"""
-        
-        bp_group = sap_customer.get('BP_GROUP', '')
-        
-        if bp_group in ['Z001', 'Z002']:
-            return 'Company'
-        elif bp_group in ['Z003', 'Z004']:
-            return 'Individual'
-        else:
-            return 'Company'  # Default
-    
-    def convert_credit_limit(self, sap_credit_limit):
-        """Convert SAP credit limit to ERPNext format"""
-        
-        if not sap_credit_limit:
-            return 0
-        
-        # SAP stores credit limit in internal currency
-        # Convert to ERPNext currency
-        return float(sap_credit_limit) * self.get_exchange_rate()
-```
+## Field Mapping Checklist
 
-### Sales Order Mapping
+Agree on these with the SAP team before writing code:
 
-```python
-# Sales order mapping
-class SalesOrderMapping:
-    """Sales order mapping between SAP and ERPNext"""
-    
-    def transform_erpnext_to_sap(self, erpnext_so):
-        """Transform ERPNext sales order to SAP format"""
-        
-        sap_order = {
-            'DocumentType': 'OR',  # Standard Order
-            'SalesOrganization': erpnext_so.company or '1000',
-            'DistributionChannel': '10',
-            'Division': '00',
-            'SoldToParty': erpnext_so.customer,
-            'RequestDate': erpnext_so.transaction_date.strftime('%Y%m%d'),
-            'PricingDate': erpnext_so.transaction_date.strftime('%Y%m%d'),
-            'Currency': erpnext_so.currency,
-        }
-        
-        # Map items
-        sap_items = []
-        for item in erpnext_so.items:
-            sap_item = {
-                'Material': item.item_code,
-                'RequestedQuantity': str(item.qty),
-                'SalesUnit': item.uom or 'EA',
-                'ItemCategory': self.get_item_category(item.item_code),
-                'NetPrice': str(item.rate),
-                'Currency': erpnext_so.currency,
-            }
-            sap_items.append(sap_item)
-        
-        sap_order['Item'] = sap_items
-        
-        # Add partner functions
-        sap_order['PartnerFunctions'] = [
-            {
-                'PartnRole': 'AG',  # Sold-to party
-                'PartnNumb': erpnext_so.customer
-            },
-            {
-                'PartnRole': 'WE',  # Ship-to party
-                'PartnNumb': erpnext_so.shipping_address_name
-            }
-        ]
-        
-        return sap_order
-```
+| Topic | Decision to record |
+|-------|--------------------|
+| Master of each record | Which system may create and edit customers, items, prices |
+| Keys | Which SAP number is stored in `custom_sap_id` for each DocType |
+| Units and currencies | Conversion tables (SAP unit codes vs ERPNext UOM names) |
+| Organisational data | How company codes, sales organisations and plants map to Company and Warehouse |
+| Taxes | Which system calculates them |
+| Deletions and cancellations | What a cancel in one system does in the other |
+| Volume and timing | Records per day, acceptable delay, maintenance windows |
 
-## Monitoring and Alerting
+## Monitoring
 
-### Integration Health Dashboard
-
-```python
-# Integration monitoring
-class IntegrationMonitor:
-    """Monitor SAP-ERPNext integration health"""
-    
-    def __init__(self):
-        self.metrics_collector = MetricsCollector()
-        self.alert_manager = AlertManager()
-    
-    def collect_metrics(self):
-        """Collect integration metrics"""
-        
-        metrics = {
-            'message_queue_depth': self.get_queue_depth(),
-            'processing_rate': self.get_processing_rate(),
-            'error_rate': self.get_error_rate(),
-            'sync_lag': self.get_sync_lag(),
-            'active_connections': self.get_active_connections(),
-        }
-        
-        self.metrics_collector.record(metrics)
-        
-        # Check alert conditions
-        self.check_alert_conditions(metrics)
-    
-    def check_alert_conditions(self, metrics):
-        """Check for alert conditions"""
-        
-        alerts = []
-        
-        # Queue depth alert
-        if metrics['message_queue_depth'] > 1000:
-            alerts.append({
-                'type': 'queue_backlog',
-                'severity': 'warning',
-                'message': f"Message queue depth: {metrics['message_queue_depth']}"
-            })
-        
-        # Error rate alert
-        if metrics['error_rate'] > 5:  # 5%
-            alerts.append({
-                'type': 'high_error_rate',
-                'severity': 'critical',
-                'message': f"Error rate: {metrics['error_rate']}%"
-            })
-        
-        # Sync lag alert
-        if metrics['sync_lag'] > 300:  # 5 minutes
-            alerts.append({
-                'type': 'sync_lag',
-                'severity': 'warning',
-                'message': f"Sync lag: {metrics['sync_lag']} seconds"
-            })
-        
-        # Send alerts
-        for alert in alerts:
-            self.alert_manager.send_alert(alert)
-```
-
-## Best Practices
-
-### 1. Integration Design
-- Use message queues for reliability
-- Implement proper error handling
-- Monitor integration health continuously
-- Design for scalability from the start
-
-### 2. Data Management
-- Validate data at both ends
-- Use consistent data formats
-- Implement proper data mapping
-- Handle data conflicts gracefully
-
-### 3. Performance Optimization
-- Process data in batches
-- Use connection pooling
-- Implement caching strategies
-- Monitor and optimize bottlenecks
-
-### 4. Security Considerations
-- Use secure authentication methods
-- Encrypt sensitive data in transit
-- Implement proper access controls
-- Log all integration activities
-
-### 5. Maintenance and Operations
-- Regular health checks
-- Automated testing procedures
-- Clear documentation
-- Disaster recovery planning
+- **Integration Request** list, filtered by status Failed.
+- A list view or report on `custom_sap_sync_status = Failed`.
+- **Error Log** for exceptions in the jobs; **RQ Job** for queue state.

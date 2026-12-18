@@ -24,9 +24,9 @@
   {
    "fieldname": "asset_category",
    "fieldtype": "Link",
-   "label": "Asset Category",
+   "label": "Tracked Asset Category",
    "mandatory": 0,
-   "options": "Asset Category",
+   "options": "Tracked Asset Category",
    "wildcard_filter": 0
   }
  ],
@@ -38,7 +38,7 @@
  "name": "Asset Utilization Report",
  "owner": "Administrator",
  "prepared_report": 0,
- "ref_doctype": "Asset",
+ "ref_doctype": "Tracked Asset",
  "report_name": "Asset Utilization Report",
  "report_type": "Script Report",
  "roles": [

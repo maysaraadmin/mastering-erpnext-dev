@@ -8,17 +8,17 @@ from frappe.utils import today, add_months, getdate
 
 def calculate_depreciation():
 	"""Calculate and record monthly depreciation for all assets"""
-	assets = frappe.get_all('Asset',
+	assets = frappe.get_all('Tracked Asset',
 		filters={
 			'docstatus': 1,
-			'status': ['!=', 'Disposed']
+			'status': ['!=', 'Scrapped']
 		},
 		fields=['name', 'purchase_amount', 'purchase_date', 'depreciation_method', 'useful_life']
 	)
 	
 	for asset in assets:
 		if asset.depreciation_method and asset.useful_life:
-			doc = frappe.get_doc('Asset', asset.name)
+			doc = frappe.get_doc('Tracked Asset', asset.name)
 			
 			# Calculate depreciation
 			doc._compute_depreciation()
@@ -44,14 +44,14 @@ def send_depreciation_summary():
 			SUM(purchase_amount) as total_purchase_value,
 			SUM(accumulated_depreciation) as total_depreciation,
 			SUM(current_value) as total_current_value
-		FROM `tabAsset`
+		FROM `tabTracked Asset`
 		WHERE docstatus = 1
 		GROUP BY asset_category
 	""", as_dict=1)
 	
 	# Get finance users
 	users = frappe.get_all('Has Role',
-		filters={'role': ['in', ['Accounts Manager', 'Asset Manager']]},
+		filters={'role': ['in', ['Accounts Manager', 'Asset Manager']], 'parenttype': 'User'},
 		fields=['parent']
 	)
 	

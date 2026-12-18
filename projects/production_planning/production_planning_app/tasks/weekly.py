@@ -12,7 +12,7 @@ def generate_capacity_report():
 			COUNT(*) as total_plans,
 			SUM(total_planned_qty) as planned_qty,
 			SUM(total_produced_qty) as produced_qty
-		FROM `tabProduction Plan`
+		FROM `tabProduction Schedule`
 		WHERE docstatus = 1
 		GROUP BY company
 	""", as_dict=1)

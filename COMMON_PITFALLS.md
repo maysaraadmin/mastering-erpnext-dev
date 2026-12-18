@@ -2,30 +2,27 @@
 
 ## 🚨 Common Pitfalls for ERPNext Developers
 
-### 1. Cache API Version Conflicts
+### 1. Cache API Differences Between v14 and v15
 
-**Problem**: Using wrong cache API for your Frappe version
+**Problem**: Using the v15-only attribute form of the cache API in an app that must also run on v14
 
-**Symptoms**:
-```
-AttributeError: 'RedisCacheWrapper' object has no attribute 'get'
-AttributeError: module 'frappe.utils.caching' has no attribute 'cache'
-```
+**Symptoms**: Code written on v15 fails on a v14 bench the first time it touches the cache
+
+**Explanation**: On v14 the cache is reached by calling `frappe.cache()`. v15 added the attribute form `frappe.cache`, and kept the call form for backward compatibility.
 
 **Solution**:
 ```python
-# Version-compatible cache access
-try:
-    # v14 pattern
-    value = frappe.cache().get(key)
-    frappe.cache().setex(key, value, 3600)
-except AttributeError:
-    # v15+ pattern  
-    value = frappe.cache.get_value(key)
-    frappe.cache.set_value(key, value, expires_in_sec=3600)
+# Works on v14 and v15
+value = frappe.cache().get_value(key)
+frappe.cache().set_value(key, value, expires_in_sec=3600)
+
+# v15+ only
+value = frappe.cache.get_value(key)
 ```
 
-**Prevention**: Always use version-compatible patterns in your code
+Use `get_value` / `set_value` rather than the raw Redis methods: they add the site prefix to the key and serialise the value for you.
+
+**Prevention**: If your app supports v14, use the call form everywhere
 
 ---
 
@@ -78,50 +75,63 @@ def update_related_document(self):
 ```python
 # DO THIS - Prevent recursion
 def on_update(self):
-    if not hasattr(frappe.flags, 'updating_related'):
-        frappe.flags.updating_related = True
-        try:
-            self.update_related_document()
-        finally:
-            delattr(frappe.flags, 'updating_related')
+    if frappe.flags.updating_related:
+        return
+
+    frappe.flags.updating_related = True
+    try:
+        self.update_related_document()
+    finally:
+        frappe.flags.updating_related = False
 ```
+
+`frappe.flags` returns `None` for a flag that was never set, so test the flag's value. `hasattr(frappe.flags, ...)` is always true and must not be used for this.
 
 ---
 
-### 4. Missing Transaction Rollback
+### 4. Manual Commits Inside Business Logic
 
-**Problem**: Database changes not rolled back on error
+**Problem**: Calling `frappe.db.commit()` in the middle of a request, or catching an exception and carrying on
 
-**Symptoms**: Partial data corruption, inconsistent state
+**Symptoms**: Half-finished changes stay in the database after an error
+
+**Explanation**: Frappe wraps every web request and every background job in one transaction. It commits when the request finishes and rolls everything back if an exception escapes. You get all-or-nothing behaviour by doing nothing.
 
 **Bad Code**:
 ```python
-# DON'T DO THIS - No transaction management
-def create_complex_document():
-    doc1 = frappe.get_doc({...})
+# DON'T DO THIS - the commit makes doc1 permanent even if doc2 fails
+def create_order_with_shipment(order_data, shipment_data):
+    doc1 = frappe.get_doc(order_data)
     doc1.insert()
-    
-    doc2 = frappe.get_doc({...})  
-    doc2.insert()  # If this fails, doc1 remains!
+    frappe.db.commit()
+
+    doc2 = frappe.get_doc(shipment_data)
+    doc2.insert()
 ```
 
 **Good Code**:
 ```python
-# DO THIS - Proper transaction management
-def create_complex_document():
-    frappe.db.begin()
-    try:
-        doc1 = frappe.get_doc({...})
-        doc1.insert()
-        
-        doc2 = frappe.get_doc({...})
-        doc2.insert()
-        
-        frappe.db.commit()
-    except Exception as e:
-        frappe.db.rollback()
-        raise e
+# DO THIS - no commit; if the second insert raises, both are rolled back
+def create_order_with_shipment(order_data, shipment_data):
+    doc1 = frappe.get_doc(order_data)
+    doc1.insert()
+
+    doc2 = frappe.get_doc(shipment_data)
+    doc2.insert()
 ```
+
+If one step is allowed to fail without cancelling the rest, isolate it with a savepoint:
+
+```python
+frappe.db.savepoint("optional_step")
+try:
+    send_to_partner(doc1)
+except Exception:
+    frappe.db.rollback(save_point="optional_step")
+    frappe.log_error(title="Partner sync failed")
+```
+
+Explicit commits belong only in long-running scripts and batch jobs that process many independent records.
 
 ---
 
@@ -148,7 +158,7 @@ frappe.ui.form.on('Sales Order', {
 frappe.ui.form.on('Sales Order', {
     refresh: function(frm) {
         // This runs after form is fully loaded
-        if (frm.is_new() && !frm.customer) {
+        if (frm.is_new() && !frm.doc.customer) {
             frm.set_value('customer', 'CUST-001');
         }
     }
@@ -173,58 +183,57 @@ def get_sensitive_data():
 
 **Good Code**:
 ```python
-# DO THIS - Check permissions
+# DO THIS - frappe.get_list applies the caller's permissions to every row
 @frappe.whitelist()
 def get_sensitive_data():
-    # Check if user has permission
-    if not frappe.has_permission('Sensitive DocType', 'read'):
-        frappe.throw('Not permitted', frappe.PermissionError)
-    
-    return frappe.db.get_all('Sensitive DocType', fields=['*'])
+    return frappe.get_list('Sensitive DocType', fields=['name', 'title', 'status'])
 ```
+
+`frappe.get_all` and `frappe.db.get_all` ignore permissions. Checking `frappe.has_permission('Sensitive DocType', 'read')` and then calling `get_all` is still a leak: the check passes for a user who may read only some records, and `get_all` returns all of them. See `SECURITY_GUIDE.md`.
 
 ---
 
-### 7. Memory Leaks in Long-running Processes
+### 7. Loading Everything Into Memory
 
-**Problem**: Not cleaning up resources in background jobs
+**Problem**: Reading a whole large table at once in a background job
 
-**Symptoms**: Memory usage grows over time, system crashes
+**Symptoms**: Worker memory grows until the job is killed
 
 **Bad Code**:
 ```python
-# DON'T DO THIS - Memory leak
-@frappe.whitelist()
+# DON'T DO THIS - every row is held in memory at once
 def process_large_dataset():
-    all_data = frappe.db.get_all('Large Table', fields=['*'])
+    all_data = frappe.get_all('Large Table', fields=['*'])
     for row in all_data:
-        process_row(row)  # All data stays in memory
+        process_row(row)
 ```
 
 **Good Code**:
 ```python
-# DO THIS - Process in batches
-@frappe.whitelist()
+# DO THIS - process in batches, in a background job
 def process_large_dataset():
     batch_size = 1000
-    offset = 0
-    
+    start = 0
+
     while True:
-        batch = frappe.db.get_all('Large Table', 
-            fields=['*'], 
-            limit=batch_size, 
-            start=offset)
-        
+        batch = frappe.get_all(
+            'Large Table',
+            fields=['name', 'status'],
+            order_by='name',
+            limit_start=start,
+            limit_page_length=batch_size,
+        )
         if not batch:
             break
-            
+
         for row in batch:
             process_row(row)
-        
-        offset += batch_size
-        # Clear memory
-        del batch
+
+        frappe.db.commit()  # batch job: keep each transaction small
+        start += batch_size
 ```
+
+Start it with `frappe.enqueue(process_large_dataset, queue='long')`. Do not expose a job like this as a whitelisted method that runs inside the web request.
 
 ---
 
@@ -305,6 +314,4 @@ def get_user_data(user_email):
 ## 📚 Additional Resources
 
 - [Frappe Framework Documentation](https://frappeframework.com/docs)
-- [Performance Best Practices](https://frappeframework.com/docs/user/en/best-practices/performance)
-- [Security Guidelines](https://frappeframework.com/docs/user/en/security)
 - [ERPNext Community Forum](https://discuss.frappe.io)

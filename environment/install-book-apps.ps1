@@ -25,9 +25,9 @@ Write-Host ""
 Write-Host "==> Copying app source into container..."
 
 $Apps = @{
-    "asset_management_app"    = "projects\asset_management\asset_management_app"
-    "production_planning_app" = "projects\production_planning\production_planning_app"
-    "vendor_portal_app"       = "projects\vendor_portal\vendor_portal_app"
+    "asset_management_app"    = "projects\asset_management"
+    "production_planning_app" = "projects\production_planning"
+    "vendor_portal_app"       = "projects\vendor_portal"
 }
 
 foreach ($App in $Apps.Keys) {
@@ -40,15 +40,6 @@ foreach ($App in $Apps.Keys) {
 Write-Host ""
 Write-Host "==> Fixing file ownership..."
 docker exec -u root $Container bash -c "chown -R frappe:frappe /home/frappe/frappe-bench/apps/asset_management_app /home/frappe/frappe-bench/apps/production_planning_app /home/frappe/frappe-bench/apps/vendor_portal_app"
-
-# ── 3. Add apps directory to Python path ───────────────────
-# NOTE: This .pth file is lost on container restart.
-# Re-run this script or run: docker exec <container> bash -c
-# "echo '/home/frappe/frappe-bench/apps' > /home/frappe/frappe-bench/env/lib/python3.14/site-packages/frappe_apps.pth"
-# then restart the backend container.
-Write-Host ""
-Write-Host "==> Registering apps on Python path..."
-docker exec $Container bash -c "echo '/home/frappe/frappe-bench/apps' > /home/frappe/frappe-bench/env/lib/python3.14/site-packages/frappe_apps.pth"
 
 # ── 4. pip-install each app (editable) ─────────────────────
 Write-Host ""

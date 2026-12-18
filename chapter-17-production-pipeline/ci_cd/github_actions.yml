@@ -1,112 +1,141 @@
-name: ERPNext CI/CD Pipeline
+# CI for a Frappe app. Chapter 17: Production Pipeline.
+#
+# TEMPLATE: GitHub only runs workflows stored in .github/workflows/ at the repository
+# root. This book repository has no such folder, so this file has not been executed
+# here. Copy it to .github/workflows/ci.yml and adjust the three values under `env`.
+#
+# As written it tests the Asset Management app from this repository
+# (projects/asset_management). In a repository that contains only your app, set
+# APP_PATH to "." .
+
+name: App CI
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main, develop ]
+    branches: [main, develop]
+  workflow_dispatch:
+
+env:
+  APP_NAME: asset_management_app        # Python package name (app_name in hooks.py)
+  APP_PATH: projects/asset_management   # folder that contains pyproject.toml
+  FRAPPE_BRANCH: version-15
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax errors and undefined names
+        run: |
+          pip install flake8
+          flake8 "$APP_PATH" --count --select=E9,F63,F7,F82 --show-source --statistics
+
   test:
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 45
+
     services:
       mariadb:
         image: mariadb:10.6
         env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: test_frappe
+          MARIADB_ROOT_PASSWORD: root
         ports:
           - 3306:3306
-        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
-      
-      redis:
-        image: redis:alpine
-        ports:
-          - 6379:6379
-    
-    steps:
-    - uses: actions/checkout@v3
-    
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-    
-    - name: Set up Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '18'
-    
-    - name: Install dependencies
-      run: |
-        pip install frappe-bench
-        npm install -g yarn
-    
-    - name: Initialize bench
-      run: |
-        bench init frappe-bench --skip-redis-config-generation --frappe-branch version-15
-        cd frappe-bench
-    
-    - name: Create test site
-      run: |
-        cd frappe-bench
-        bench new-site test.local --mariadb-root-password root --admin-password admin --no-mariadb-socket
-        bench --site test.local install-app erpnext
-    
-    - name: Install custom app
-      run: |
-        cd frappe-bench
-        bench get-app $GITHUB_WORKSPACE
-        bench --site test.local install-app asset_management_app
-    
-    - name: Run tests
-      run: |
-        cd frappe-bench
-        bench --site test.local run-tests --app asset_management_app --coverage
-    
-    - name: Upload coverage
-      uses: codecov/codecov-action@v3
-      with:
-        file: ./frappe-bench/sites/coverage.xml
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=2s --health-retries=10
 
-  lint:
-    runs-on: ubuntu-latest
-    
     steps:
-    - uses: actions/checkout@v3
-    
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-    
-    - name: Install linting tools
-      run: |
-        pip install flake8 black pylint
-    
-    - name: Run flake8
-      run: flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-    
-    - name: Run black
-      run: black --check .
-    
-    - name: Run pylint
-      run: find . -name "*.py" -not -path "./.git/*" | xargs pylint --disable=all --enable=E,F
+      - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server mariadb-client libmariadb-dev pkg-config
+          npm install -g yarn
+          pip install frappe-bench
+
+      - name: Configure MariaDB for Frappe
+        run: |
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      - name: Initialise bench
+        working-directory: /home/runner
+        run: |
+          bench init --skip-assets --frappe-branch "$FRAPPE_BRANCH" --python "$(which python)" frappe-bench
+          cd frappe-bench
+          bench set-config -g db_host 127.0.0.1
+          bench get-app --branch "$FRAPPE_BRANCH" erpnext
+
+      - name: Add the app under test
+        working-directory: /home/runner/frappe-bench
+        run: |
+          # `bench get-app <path>` needs the path to be the root of a git repository.
+          # Here the app is a sub-folder, so do what get-app does by hand:
+          # place it in apps/, install it into the bench virtualenv, register it.
+          cp -r "$GITHUB_WORKSPACE/$APP_PATH" "apps/$APP_NAME"
+          bench pip install -e "apps/$APP_NAME"
+          echo "$APP_NAME" >> sites/apps.txt
+
+      - name: Create test site
+        working-directory: /home/runner/frappe-bench
+        run: |
+          # Redis for cache and queue comes from the bench itself.
+          sed -i 's/^watch:/# watch:/; s/^schedule:/# schedule:/; s/^socketio:/# socketio:/' Procfile
+          bench start &> bench_start.log &
+
+          bench new-site test_site \
+            --db-root-password root \
+            --admin-password admin \
+            --mariadb-user-host-login-scope='%'
+          bench --site test_site install-app erpnext "$APP_NAME"
+          bench --site test_site set-config allow_tests true
+
+      - name: Run tests
+        working-directory: /home/runner/frappe-bench
+        run: bench --site test_site run-tests --app "$APP_NAME"
+
+      - name: Show bench log on failure
+        if: failure()
+        run: cat /home/runner/frappe-bench/bench_start.log || true
+
+  # Deployment is deliberately manual. Create a GitHub Environment named "production"
+  # with required reviewers, and store these secrets in it:
+  #   DEPLOY_KEY               private SSH key of a deploy user on the server
+  #   PRODUCTION_HOST          user@host
+  #   PRODUCTION_KNOWN_HOSTS   output of `ssh-keyscan <host>`, verified by hand
   deploy:
-    needs: [test, lint]
+    needs: [lint, test]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    
+    environment: production
     steps:
-    - uses: actions/checkout@v3
-    
-    - name: Deploy to production
-      env:
-        DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
-        PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-      run: |
-        echo "$DEPLOY_KEY" > deploy_key
-        chmod 600 deploy_key
-        ssh -i deploy_key -o StrictHostKeyChecking=no $PRODUCTION_HOST 'set -e; cd /home/frappe/frappe-bench && bench update --pull && bench migrate && bench restart'
+      - name: Update the app on the production bench
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$PRODUCTION_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          echo "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # `bench update` takes a backup of every site first, then pulls, installs
+          # requirements, builds assets, migrates and restarts. --apps limits the
+          # pull to this app, so Frappe and ERPNext are not upgraded as a side effect.
+          ssh -i ~/.ssh/deploy_key "$PRODUCTION_HOST" \
+            "set -e; cd ~/frappe-bench && bench update --apps $APP_NAME"

@@ -7,16 +7,13 @@
  "field_order": [
   "vendor_name",
   "status",
+  "supplier",
+  "user",
   "email",
   "phone",
-  "section_api",
-  "api_key",
-  "api_secret",
   "section_webhook",
   "webhook_url",
-  "webhook_secret",
-  "sync_enabled",
-  "api_endpoint"
+  "webhook_secret"
  ],
  "fields": [
   {
@@ -35,6 +32,23 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "API User",
+   "options": "User",
+   "reqd": 1,
+   "unique": 1,
+   "description": "The vendor's system authenticates with this user's API key and secret"
+  },
+  {
    "fieldname": "email",
    "fieldtype": "Data",
    "label": "Email",
@@ -44,23 +58,6 @@
    "fieldname": "phone",
    "fieldtype": "Data",
    "label": "Phone"
-  },
-  {
-   "fieldname": "section_api",
-   "fieldtype": "Section Break",
-   "label": "API Credentials"
-  },
-  {
-   "fieldname": "api_key",
-   "fieldtype": "Data",
-   "label": "API Key",
-   "read_only": 1
-  },
-  {
-   "fieldname": "api_secret",
-   "fieldtype": "Password",
-   "label": "API Secret",
-   "read_only": 1
   },
   {
    "fieldname": "section_webhook",
@@ -76,16 +73,6 @@
    "fieldname": "webhook_secret",
    "fieldtype": "Password",
    "label": "Webhook Secret"
-  },
-  {
-   "fieldname": "sync_enabled",
-   "fieldtype": "Check",
-   "label": "Sync Enabled"
-  },
-  {
-   "fieldname": "api_endpoint",
-   "fieldtype": "Data",
-   "label": "API Endpoint"
   }
  ],
  "links": [],

@@ -1,41 +1,36 @@
-# -*- coding: utf-8 -*-
-"""
-Sales Order utilities for Production Planning
-"""
+"""Sales Order hook for Production Planning"""
 
 import frappe
-from frappe import _
 
 
 def create_production_plan_from_sales_order(doc, method=None):
 	"""
 	Hook: called on Sales Order on_submit.
-	Creates a draft Production Plan linked to the submitted Sales Order.
+	Creates a draft Production Schedule for the items that have a default BOM.
+	A failure here is logged and must not block the Sales Order.
 	"""
 	try:
 		plan = frappe.get_doc({
-			"doctype": "Production Plan",
+			"doctype": "Production Schedule",
 			"company": doc.company,
 			"posting_date": doc.transaction_date,
 			"sales_order": doc.name,
-			"status": "Draft"
 		})
 
 		for item in doc.items:
-			if frappe.db.get_value("Item", item.item_code, "is_stock_item"):
+			bom = frappe.db.get_value(
+				"BOM", {"item": item.item_code, "is_active": 1, "is_default": 1}, "name"
+			)
+			if bom:
 				plan.append("po_items", {
 					"item_code": item.item_code,
-					"planned_qty": item.qty,
-					"uom": item.uom
+					"bom_no": bom,
+					"planned_qty": item.stock_qty,
+					"uom": item.stock_uom,
 				})
 
 		if plan.po_items:
+			# The salesperson submitting the order need not hold a manufacturing role.
 			plan.insert(ignore_permissions=True)
-			frappe.logger().info(
-				f"Production Plan {plan.name} created from Sales Order {doc.name}"
-			)
-
-	except Exception as e:
-		frappe.log_error(
-			f"Failed to create Production Plan from Sales Order {doc.name}: {e}"
-		)
+	except Exception:
+		frappe.log_error(title=f"Production Schedule not created for {doc.name}")

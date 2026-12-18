@@ -2,7 +2,7 @@
 
 ## Overview
 
-This chapter is your go-to reference for Frappe/ERPNext development — server-side Python patterns, client-side JavaScript patterns, API usage, database utilities, keyboard shortcuts, and useful tools.
+This chapter is your go-to reference for Frappe/ERPNext development — server-side Python patterns, client-side JavaScript patterns, API usage, database utilities, keyboard shortcuts, and useful tools. Examples use ERPNext v15 DocTypes and fieldnames; anything that only works on v15+ is marked.
 
 ---
 
@@ -26,7 +26,7 @@ name, group, territory = frappe.db.get_value(
 # Get multiple fields as dict
 customer = frappe.db.get_value(
     "Customer", "CUST-001",
-    ["customer_name", "credit_limit", "territory"],
+    ["customer_name", "customer_group", "territory"],
     as_dict=True
 )
 print(customer.customer_name)
@@ -61,18 +61,20 @@ doc.update({
 doc.insert(ignore_permissions=True)
 print(doc.name)  # e.g., "CUST-0001"
 
-# Update single field (skips validations)
+# Update single field directly in the database
+# (no validate(), no on_update(), no permission check)
 doc = frappe.get_doc("Sales Order", "SO-0001")
 doc.db_set("status", "Completed")
 
-# Update multiple fields (skips validations)
+# Update multiple fields the same way
 doc.db_set({
     "status": "Completed",
-    "delivery_status": "Delivered",
+    "delivery_status": "Fully Delivered",
 })
 
-# Update with validations
-frappe.db.set_value("Customer", "CUST-001", {"credit_limit": 100000})
+# Same thing without loading the document. This also skips controller
+# validations and hooks; it only updates `modified` and `modified_by`.
+frappe.db.set_value("Customer", "CUST-001", {"customer_group": "Commercial"})
 
 # Load, update, save (full validation)
 doc = frappe.get_doc("Sales Order", "SO-0001")
@@ -91,12 +93,12 @@ data = frappe.db.sql("""
     SELECT customer, SUM(grand_total) as total
     FROM `tabSales Order`
     WHERE docstatus = 1
-        AND posting_date BETWEEN %(from_date)s AND %(to_date)s
+        AND transaction_date BETWEEN %(from_date)s AND %(to_date)s
     GROUP BY customer
     ORDER BY total DESC
 """, {"from_date": "2024-01-01", "to_date": "2024-12-31"}, as_dict=True)
 
-# get_all with filters
+# get_all with filters (does NOT check user permissions)
 orders = frappe.get_all(
     "Sales Order",
     filters={
@@ -104,8 +106,8 @@ orders = frappe.get_all(
         "status": ["in", ["Draft", "To Deliver"]],
         "docstatus": ["!=", 2],
     },
-    fields=["name", "posting_date", "grand_total"],
-    order_by="posting_date desc",
+    fields=["name", "transaction_date", "grand_total"],
+    order_by="transaction_date desc",
     limit=10,
 )
 
@@ -213,12 +215,13 @@ class SalesOrder(Document):
 developer_mode = frappe.get_site_config().get("developer_mode", 0)
 
 # Get/set defaults
-default_currency = frappe.defaults.get_default("currency")
-frappe.defaults.set_default("currency", "USD")
+default_currency = frappe.defaults.get_global_default("currency")
+frappe.defaults.set_global_default("currency", "USD")
+company = frappe.defaults.get_user_default("company")
 
 # User context
 frappe.session.user          # Current user email
-frappe.session.user_fullname # Current user full name
+frappe.utils.get_fullname()  # Current user full name
 frappe.get_roles()           # Current user roles
 frappe.get_roles("user@example.com")  # Specific user roles
 
@@ -250,7 +253,8 @@ frappe.enqueue(
 frappe.enqueue(
     "myapp.tasks.sync_inventory",
     queue="short",
-    job_id="sync_inventory_daily",  # Prevents duplicate jobs
+    job_id="sync_inventory_daily",
+    deduplicate=True,  # skip if a job with this job_id is already queued or running
     enqueue_after_commit=True,
 )
 
@@ -267,18 +271,19 @@ def process_orders(customer, from_date):
 
 ```python
 # Redis cache (shared across workers)
+# v15+: frappe.cache is an attribute. On v14 write frappe.cache().set_value(...);
+# the call form frappe.cache() still works on v15.
 frappe.cache.set_value("my_key", {"data": "value"}, expires_in_sec=300)
 cached = frappe.cache.get_value("my_key")
 frappe.cache.delete_value("my_key")
 
-# User-specific cache
+# Hash keyed by user
 frappe.cache.hset("user_data", frappe.session.user, {"pref": "dark_mode"})
 user_data = frappe.cache.hget("user_data", frappe.session.user)
 frappe.cache.hdel("user_data", frappe.session.user)
 
 # Clear all cache
 frappe.clear_cache()
-frappe.clear_website_cache()
 ```
 
 ---
@@ -334,7 +339,7 @@ frm.remove_custom_button(__("My Action"), __("Group Name"));
 frm.disable_save();
 frm.enable_save();
 
-// Make form read-only
+// Make every field read-only (also disables Save)
 frm.set_read_only();
 ```
 
@@ -361,8 +366,8 @@ frappe.call({
 const result = await frappe.xcall("myapp.api.my_function", { param1: "value1" });
 
 // DB shortcuts
-frappe.db.get_value("Customer", "CUST-001", "credit_limit", (r) => {
-    console.log(r.credit_limit);
+frappe.db.get_value("Customer", "CUST-001", "customer_group", (r) => {
+    console.log(r.customer_group);
 });
 
 frappe.db.get_doc("Customer", "CUST-001").then((doc) => {
@@ -450,17 +455,16 @@ frappe.datetime.str_to_obj("2024-01-15")       // Date object
 frappe.datetime.obj_to_str(new Date())         // "2024-01-15"
 
 // Number formatting
-format_currency(1500, "USD")                   // "$1,500.00"
-frappe.utils.fmt_money(1500, 2, "USD")
+format_currency(1500, "USD")                   // "$ 1,500.00" (depends on number format)
 frappe.format(1500, { fieldtype: "Currency" })
 
 // String utilities
 frappe.utils.to_title_case("hello world")      // "Hello World"
-frappe.utils.strip_html("<b>Hello</b>")        // "Hello"
-frappe.utils.truncate("Long text...", 50)
+strip_html("<b>Hello</b>")                     // "Hello" (global function)
+frappe.utils.escape_html("<b>Hello</b>")       // "&lt;b&gt;Hello&lt;/b&gt;"
 
 // URL utilities
-frappe.utils.get_url()                         // Current site URL
+frappe.urllib.get_base_url()                   // Current site URL
 frappe.utils.get_form_link("Customer", "CUST-001")
 
 // Copy to clipboard
@@ -492,15 +496,15 @@ GET    /api/resource/{DocType}/{name}             # Read
 PUT    /api/resource/{DocType}/{name}             # Update
 DELETE /api/resource/{DocType}/{name}             # Delete
 
-# Run doc method
+# Run a whitelisted controller method on a document
 POST /api/method/run_doc_method
-  body: { dt: "Sales Order", dn: "SO-0001", method: "approve" }
+  body: { dt: "Sales Order", dn: "SO-0001", method: "my_whitelisted_method" }
 ```
 
 ### Token Authentication
 
 ```bash
-# Generate API keys in UI: User → API Access → Generate Keys
+# Generate API keys in UI: User → Settings tab → API Access → Generate Keys
 
 # Use in requests
 curl -X GET "https://site.com/api/resource/Customer" \
@@ -536,11 +540,11 @@ def create_account(email):
 ### Version-Compatible Import
 
 ```python
-# Handle API path changes between Frappe versions
+# frappe.api became a package in v15; this helper lives in frappe.api.v1 there
 try:
-    from frappe.api.v1 import get_request_form_data
+    from frappe.api.v1 import get_request_form_data  # v15+
 except ImportError:
-    from frappe.api import get_request_form_data
+    from frappe.api import get_request_form_data  # v14
 
 @frappe.whitelist()
 def my_endpoint():
@@ -590,24 +594,25 @@ print(f"Row size utilization: {pct}%")
 
 ### Row Size Management
 
-The MySQL/MariaDB 65KB row size limit applies to VARCHAR columns (Data, Link, Select fields). TEXT fields only use 10 bytes in-row.
+MariaDB limits a row to 65,535 bytes, and every VARCHAR column (Data, Link, Select fields) counts in full against it. TEXT columns are stored off-row and only cost about 10 bytes each.
 
 ```python
 # Change Data field to Text to save row space
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
-make_property_setter("Customer", "description", "fieldtype", "Text", "Data")
-frappe.db.sql("ALTER TABLE `tabCustomer` MODIFY `description` TEXT")
+# make_property_setter(doctype, fieldname, property, value, property_type)
+make_property_setter("Customer", "my_data_field", "fieldtype", "Small Text", "Select")
+frappe.db.updatedb("Customer")  # sync the column type with the new meta
 ```
 
 **Field type row size impact:**
-| Field Type | MySQL Type | In-Row Bytes |
+| Field Type | MariaDB Type | Counts against the row limit |
 |---|---|---|
-| Data, Link, Select | VARCHAR(140) | 140-142 |
-| Text, Small Text | TEXT | 10 |
-| Long Text | LONGTEXT | 12 |
-| Int | INT | 4 |
-| Currency, Float | DECIMAL | ~8 |
+| Data, Link, Select | VARCHAR(140) | up to 4 bytes per character with utf8mb4, so up to about 560 bytes |
+| Text, Small Text | TEXT | about 10 bytes |
+| Long Text, Text Editor, Code | LONGTEXT | about 12 bytes |
+| Int | INT(11) | 4 bytes |
+| Check | TINYINT | 1 byte |
 
 ### Useful SQL Queries
 
@@ -634,74 +639,74 @@ frappe.db.sql("""
     WHERE doctype = 'System Settings' AND field = 'country'
 """)
 
-# Bulk update with safety
+# Bulk update with parameters (skips validations and hooks)
 frappe.db.sql("""
     UPDATE `tabCustomer`
-    SET customer_group = 'Commercial'
-    WHERE customer_group = 'Old Group'
+    SET customer_group = %(new)s
+    WHERE customer_group = %(old)s
         AND disabled = 0
-""")
-frappe.db.commit()
+""", {"new": "Commercial", "old": "Old Group"})
 ```
 
 ---
 
 ## 5. Bench Commands Reference
 
+Commands that act on a site take `--site` before the command name (or use the default site set with `bench use`).
+
 ```bash
 # Site management
-bench new-site mysite.local
-bench drop-site mysite.local
-bench use mysite.local
-bench list-sites
-bench backup
+bench new-site mysite.localhost
+bench drop-site mysite.localhost
+bench use mysite.localhost
+bench --site mysite.localhost backup --with-files
 bench backup-all-sites
-bench restore /path/to/backup.sql.gz
+bench --site mysite.localhost restore /path/to/backup.sql.gz
 
 # App management
-bench get-app erpnext --branch version-16
+bench get-app erpnext --branch version-15
 bench get-app https://github.com/user/app.git
-bench install-app appname --site mysite.local
-bench uninstall-app appname --site mysite.local
+bench --site mysite.localhost install-app appname
+bench --site mysite.localhost uninstall-app appname
+bench --site mysite.localhost list-apps
 bench remove-app appname
 
 # Development
 bench start
-bench migrate
-bench migrate --skip-failing
-bench clear-cache
-bench clear-website-cache
+bench --site mysite.localhost migrate
+bench --site mysite.localhost migrate --skip-failing
+bench --site mysite.localhost clear-cache
+bench --site mysite.localhost clear-website-cache
 bench build
 bench build --app myapp
 bench watch  # Watch for JS/CSS changes
 bench new-app myapp
-bench new-doctype "My DocType" --app myapp
 
 # Database
-bench console
-bench mariadb
-bench execute "frappe.db.sql('SELECT 1')"
-bench --site mysite run-patch myapp.patches.v1_0.my_patch
+bench --site mysite.localhost console
+bench --site mysite.localhost mariadb
+bench --site mysite.localhost execute frappe.db.get_database_size
+bench --site mysite.localhost run-patch myapp.patches.v1_0.my_patch
 
 # Production
-bench setup production frappe-user
+sudo bench setup production frappe-user
 bench setup nginx
 bench setup supervisor
 bench restart
 bench update
-bench update --reset --apps myapp
+bench update --reset --apps myapp   # --reset discards local changes in the app
 
 # Utilities
 bench version
 bench doctor
-bench set-config key value
-bench set-config -g developer_mode true
-bench enable-scheduler
-bench disable-scheduler
-bench trim-tables --dry-run
-bench export-fixtures
-bench import-doc /path/to/file.json
-bench export-doc DocType name
+bench --site mysite.localhost set-config key value
+bench set-config -g developer_mode 1
+bench --site mysite.localhost enable-scheduler
+bench --site mysite.localhost disable-scheduler
+bench --site mysite.localhost trim-tables --dry-run
+bench --site mysite.localhost export-fixtures
+bench --site mysite.localhost export-doc "DocType" "docname"
+bench --site mysite.localhost import-doc /path/to/file.json
 ```
 
 ---
@@ -710,18 +715,18 @@ bench export-doc DocType name
 
 ### Frappe Desk Shortcuts
 
+Press `Shift+/` (that is, `?`) on any Desk page to see the shortcuts available on that page. The global ones:
+
 | Shortcut | Action |
 |---|---|
-| `Ctrl+S` | Save current form |
-| `Ctrl+Z` | Undo last change |
-| `Ctrl+F` | Search in list |
-| `Ctrl+G` | Go to module |
-| `Ctrl+J` | Jump to document |
-| `Ctrl+K` | Open command palette |
-| `Ctrl+/` | Toggle sidebar |
-| `Alt+Left` | Go back |
-| `Alt+Right` | Go forward |
-| `Escape` | Close dialog/modal |
+| `Ctrl+S` | Trigger the primary action (Save / Submit) |
+| `Ctrl+G` | Open the Awesomebar (search) |
+| `Ctrl+H` | Navigate home |
+| `Alt+S` | Open Settings |
+| `Alt+H` | Open Help |
+| `Shift+/` | Show keyboard shortcuts |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo the last change in a form |
+| `Ctrl+J` | Toggle the sidebar in list view |
 
 ### Custom Shortcuts
 
@@ -738,8 +743,8 @@ frappe.ui.keys.add_shortcut({
     ignore_inputs: false,
 });
 
-// List all shortcuts
-frappe.ui.keys.get_all_shortcuts();
+// Show the shortcuts dialog
+frappe.ui.keys.show_keyboard_shortcut_dialog();
 ```
 
 ---
@@ -768,17 +773,16 @@ frappe.utils.money_in_words(1500)      # "One Thousand Five Hundred"
 
 # Strings
 frappe.utils.strip_html("<b>Hello</b>")  # "Hello"
-frappe.utils.truncate("Long text", 10)   # "Long text..."
+frappe.utils.escape_html("<b>Hello</b>") # "&lt;b&gt;Hello&lt;/b&gt;"
 frappe.utils.to_markdown("<b>Hello</b>") # "**Hello**"
 
 # Validation
-frappe.utils.validate_email_address("user@example.com")  # True/False
-frappe.utils.validate_url("https://example.com")
+frappe.utils.validate_email_address("user@example.com")  # the address, or "" if invalid
+frappe.utils.validate_url("https://example.com")         # True/False
 
 # File/path
 frappe.utils.get_site_path()
 frappe.utils.get_files_path()
-frappe.get_site_base_path()
 ```
 
 ### frappe.logger
@@ -810,7 +814,7 @@ frappe.sendmail(
         "fname": "report.pdf",
         "fcontent": pdf_content,
     }],
-    delayed=False,  # Send immediately
+    now=True,  # Send immediately instead of queueing
 )
 
 # Send using template
@@ -856,12 +860,12 @@ import frappe
 
 def execute():
     """Add default values to existing records — safe to run multiple times"""
+    # No commit needed: the patch runner commits after each patch
     frappe.db.sql("""
         UPDATE `tabCustomer`
         SET customer_group = 'Commercial'
         WHERE customer_group IS NULL OR customer_group = ''
     """)
-    frappe.db.commit()
 ```
 
 ### Bulk Operation with Progress
@@ -871,17 +875,20 @@ def bulk_update_customers():
     customers = frappe.get_all("Customer", pluck="name")
     total = len(customers)
 
-    for i, name in enumerate(customers):
+    # Run from bench execute or a background job, not from a web request
+    for i, name in enumerate(customers, start=1):
+        frappe.db.savepoint("row")
         try:
             doc = frappe.get_doc("Customer", name)
             doc.custom_field = compute_value(doc)
             doc.save(ignore_permissions=True)
-
-            if i % 100 == 0:
-                frappe.db.commit()
-                print(f"Progress: {i}/{total}")
         except Exception:
-            frappe.log_error(f"Failed: {name}", frappe.get_traceback())
+            frappe.db.rollback(save_point="row")  # undo only this row
+            frappe.log_error(title=f"Failed: {name}", message=frappe.get_traceback())
+
+        if i % 100 == 0:
+            frappe.db.commit()
+            print(f"Progress: {i}/{total}")
 
     frappe.db.commit()
     print(f"Done: {total} customers updated")
@@ -890,21 +897,19 @@ def bulk_update_customers():
 ### Safe Document Creation
 
 ```python
-def create_or_update_customer(customer_name, email):
+def create_or_update_customer(customer_name, customer_group):
     existing = frappe.db.exists("Customer", {"customer_name": customer_name})
 
     if existing:
         doc = frappe.get_doc("Customer", existing)
-        doc.email_id = email
-        doc.save(ignore_permissions=True)
-        return doc.name
+        doc.customer_group = customer_group
+        doc.save()
     else:
         doc = frappe.new_doc("Customer")
         doc.customer_name = customer_name
-        doc.email_id = email
-        doc.insert(ignore_permissions=True)
-        frappe.db.commit()
-        return doc.name
+        doc.customer_group = customer_group
+        doc.insert()
+    return doc.name
 ```
 
 ### Consistent API Response
@@ -912,18 +917,15 @@ def create_or_update_customer(customer_name, email):
 ```python
 @frappe.whitelist()
 def my_api_endpoint(param1, param2=None):
+    frappe.has_permission("Sales Order", "read", throw=True)
     try:
         result = do_something(param1, param2)
-        return {
-            "success": True,
-            "data": result,
-            "message": "Operation completed",
-        }
-    except frappe.ValidationError as e:
-        return {"success": False, "error": str(e), "type": "validation"}
-    except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "API Error")
+    except frappe.ValidationError:
+        raise  # let Frappe return HTTP 417 with the message
+    except Exception:
+        frappe.log_error(title="API Error", message=frappe.get_traceback())
         frappe.throw(_("An unexpected error occurred"))
+    return {"data": result}
 ```
 
 ---
@@ -935,7 +937,7 @@ def my_api_endpoint(param1, param2=None):
 print("Debug:", frappe.as_json(data))
 
 # Log to error log
-frappe.log_error("Debug Info", frappe.as_json(data))
+frappe.log_error(title="Debug Info", message=frappe.as_json(data))
 
 # Check what's in frappe.local
 print(dir(frappe.local))
@@ -976,244 +978,6 @@ console.log(frm.fields_dict["customer"]);
 
 ---
 
-## 📌 Addendum: Interview Questions, API Deep Dive, and Advanced Reference
-
-### Frappe/ERPNext Interview Questions
-
-#### Junior Level
-
-**Q: What is the Frappe Framework?**
-A: A full-stack, meta-driven web framework built on Python (backend) and JavaScript (frontend). Unlike Django/Flask, it's metadata-first — you define application structure through DocTypes rather than writing explicit models, views, and controllers. Every DocType automatically gets REST APIs, auto-generated UI, role-based permissions, and workflows.
-
-**Q: What is the difference between a DocType and a Document?**
-A: DocType = the schema/blueprint (like a class definition). Document = an instance of a DocType (like an object instance). DocType metadata is stored in `tabDocType`; Documents are stored in `tab{DocType Name}`.
-
-**Q: What is the Singles table?**
-A: Single DocTypes (like System Settings) store their data in `tabSingles` as key-value pairs instead of having their own table. Access with `frappe.db.get_single_value("System Settings", "field_name")`.
-
-**Q: What are Fixtures?**
-A: Predefined data records exported from a site and bundled with an app. They enable version-controlled configuration management. Common fixture types: Custom Fields, Property Setters, Client Scripts, Print Formats, Roles, Workflows.
-
-```python
-# hooks.py
-fixtures = [
-    "Custom Field",
-    "Property Setter",
-    {"dt": "Role", "filters": [["name", "in", ["Custom Role 1"]]]},
-]
-```
-
-```bash
-bench export-fixtures  # Creates JSON files in fixtures/
-```
-
-**Q: What is a Property Setter?**
-A: A DocType that overrides properties of standard DocTypes and fields without modifying core code. Stored in `tabProperty Setter`, applied at runtime via `apply_property_setters()`. Survives framework updates.
-
-Common properties: `reqd`, `hidden`, `read_only`, `label`, `default`, `options`, `allow_on_submit`.
-
-#### Senior Level
-
-**Q: What is the difference between Redis cache and local cache in Frappe?**
-A: Redis cache is shared across all workers and processes (persistent across requests). Local cache is per-process/per-request (thread-local, faster but not shared). Use Redis for data that needs to be shared; use local cache for request-scoped data.
-
-**Q: What is the architecture of Frappe?**
-A: Frappe follows a meta-driven MVT-like pattern:
-- Model: DocType definitions + Python controllers
-- View: Auto-generated forms/lists + Jinja templates
-- Controller: Python controller classes + hooks
-
-More accurately described as **meta-driven MVC** — the metadata (DocType JSON) drives everything.
-
-**Q: Is Frappe MVC or MVT?**
-A: Neither purely. It's meta-driven. The DocType definition acts as both model and view configuration. The Python controller is the controller. Jinja templates handle web views. The framework auto-generates most of the view layer from metadata.
-
-**Q: How does Frappe handle database transactions?**
-A: Frappe wraps every request in a transaction. On success, it commits. On any unhandled exception, it rolls back. You can manually commit with `frappe.db.commit()` for long-running operations. Use `frappe.db.rollback()` to explicitly rollback.
-
-**Q: How does Frappe implement multi-tenancy?**
-A: Each site gets its own database. The `frappe.local.site` variable determines which database to connect to. Bench manages multiple sites, each with its own `site_config.json`. A single Frappe process can serve multiple sites.
-
-**Q: What are anti-patterns in Frappe?**
-A: 
-- Modifying core files directly (breaks on upgrade)
-- Using `frappe.db.sql()` when ORM methods exist (bypasses permissions)
-- Not using `frappe.db.commit()` in long loops (memory issues)
-- Calling `frappe.get_doc()` in a loop without caching (N+1 queries)
-- Using `ignore_permissions=True` in user-facing code (security risk)
-
-**Q: How to move customizations between sites without manual migration?**
-A: Use Fixtures. Export with `bench export-fixtures`, commit to git, install on target site with `bench install-app` or `bench migrate`.
-
-**Q: Why does changing a field type to Float cause errors?**
-A: Frappe performs type casting at the ORM level. If existing records contain `""` (empty string) and the field is now `Float`, Python's `float("")` raises `ValueError`. Fix: write a `[pre_model_sync]` patch to convert empty strings to `0` before changing the field type.
-
-**Q: What are Web Forms in Frappe?**
-A: Public-facing forms that allow non-logged-in users (or users without desk access) to submit data. Built on top of DocTypes, they generate a web page with a form that creates documents on submission.
-
-**Q: What are Server Scripts in Frappe?**
-A: Python scripts stored in the database (not files) that can be attached to document events or API endpoints. Useful for customizations that don't require a full custom app. Managed via the Server Script DocType.
-
-### Frappe API — Complete Reference
-
-#### Built-in Client Methods
-
-```python
-# frappe.client module (accessible via /api/method/frappe.client.*)
-frappe.client.get_list(doctype, fields, filters, limit_start, limit_page_length)
-frappe.client.get(doctype, name)
-frappe.client.get_value(doctype, filters, fieldname)
-frappe.client.insert(doc)
-frappe.client.save(doc)
-frappe.client.delete(doctype, name)
-frappe.client.submit(doc)
-frappe.client.cancel(doctype, name)
-```
-
-#### Response Format Comparison
-
-**V1:**
-```json
-{"message": <data>}
-```
-
-**V2:**
-```json
-{"data": <data>, "message_log": []}
-```
-
-**Error V1:**
-```json
-{"exc_type": "ValidationError", "exception": "...traceback..."}
-```
-
-**Error V2:**
-```json
-{"errors": [{"type": "ValidationError", "message": "..."}]}
-```
-
-#### Calling DocType Methods via Postman
-
-```http
-POST /api/method/run_doc_method
-Content-Type: application/json
-Authorization: token api_key:api_secret
-
-{
-    "method": "calculate_tax",
-    "dt": "Sales Invoice",
-    "dn": "SI-2024-00001",
-    "args": {"tax_rate": 0.1}
-}
-```
-
-### Decorators in Frappe
-
-#### `@frappe.whitelist()`
-
-Registers a Python function as an HTTP endpoint. Without this decorator, the function cannot be called from the client.
-
-```python
-@frappe.whitelist()
-def my_function(param1, param2=None):
-    return {"result": param1}
-
-# Options:
-@frappe.whitelist(allow_guest=True)   # No authentication required
-@frappe.whitelist(methods=["POST"])   # Restrict HTTP methods
-```
-
-#### `@property` in DocType Controllers
-
-```python
-class SalesOrder(Document):
-    @property
-    def total_items(self):
-        """Computed property — not stored in DB"""
-        return len(self.items)
-    
-    @property
-    def is_overdue(self):
-        return self.delivery_date < frappe.utils.today() and self.docstatus == 1
-```
-
-Properties are computed on access, not stored. Useful for derived values that don't need persistence.
-
-#### `@frappe.rate_limit()`
-
-```python
-@frappe.whitelist(allow_guest=True)
-@frappe.rate_limit(limit=10, seconds=60)
-def public_endpoint():
-    pass
-```
-
-### Database Table Trimming
-
-Over time, DocType fields get removed but their database columns remain (Frappe never drops columns automatically for safety). Use `trim-tables` to clean up orphan columns.
-
-```bash
-# Preview what would be removed (safe — no changes)
-bench --site mysite trim-tables --dry-run
-
-# Execute trimming (creates backup first)
-bench --site mysite trim-tables
-
-# Skip backup (not recommended)
-bench --site mysite trim-tables --no-backup
-```
-
-```python
-from frappe.model.meta import trim_table, trim_tables
-
-# Check orphans for one DocType
-orphans = trim_table("Customer", dry_run=True)
-print(f"Orphan columns: {orphans}")
-
-# Remove orphans
-trim_table("Customer", dry_run=False)
-
-# Trim all tables
-trim_tables(dry_run=False)
-```
-
-**When to use:** After removing fields from DocTypes, after major ERPNext upgrades, when hitting the MySQL 65KB row size limit.
-
-**Row size limit:** MySQL/MariaDB has a 65KB per-row limit for VARCHAR columns. `Data`, `Link`, and `Select` fields use VARCHAR(140) which counts toward this limit. `Text` fields only use 10 bytes in-row.
-
-```python
-# Check row size utilization
-from frappe.core.doctype.doctype.doctype import get_row_size_utilization
-pct = get_row_size_utilization("Customer")
-print(f"Row size utilization: {pct}%")
-```
-
-### Frappe Architecture Summary
-
-```
-Browser (JavaScript)
-    ↓ frappe.call() / REST API
-Nginx (reverse proxy)
-    ↓
-Gunicorn (WSGI workers) ← Production
-Werkzeug (dev server)   ← Development
-    ↓
-Frappe WSGI App (frappe/app.py)
-    ↓
-Request Handler → Permission Check → Controller → Database
-    ↓
-MariaDB (per-site database)
-    ↑
-Redis Cache (shared) + Redis Queue (background jobs)
-    ↑
-Background Workers (RQ) + Scheduler
-    ↑
-Socket.IO (Node.js) ← Real-time events
-```
-
-
----
-
 ## 10. Developer Mode vs Production Mode
 
 ### What `developer_mode` Controls
@@ -1224,15 +988,12 @@ Socket.IO (Node.js) ← Real-time events
 { "developer_mode": 1 }
 ```
 
-| Feature | Developer Mode | Production Mode |
+| Feature | `developer_mode: 1` | `developer_mode: 0` |
 |---|---|---|
-| Edit standard DocTypes | ✅ Allowed | ❌ Read-only |
-| Auto-export to JSON files | ✅ Yes | ❌ No |
-| Full error tracebacks | ✅ Shown | ❌ Hidden |
-| Asset minification | ❌ Disabled | ✅ Enabled |
-| File watching / live reload | ✅ Available | ❌ Disabled |
-| Network always online | ✅ Yes | ❌ Real check |
-| Dormant site check | ❌ Disabled | ✅ Enabled |
+| Create and edit standard DocTypes from the UI | Allowed | Blocked (custom DocTypes and Customize Form only) |
+| DocType changes exported to JSON files in the app | Yes | No |
+
+Asset minification is decided by how you build (`bench build --production`), not by this flag. See Chapter 37 for the full list.
 
 ### Enable/Disable
 
@@ -1249,7 +1010,7 @@ bench --site mysite set-config developer_mode 0
 
 ### Running Frappe: Two Ways
 
-- `bench start` — for local development. Easy to restart, supports live reload.
+- `bench start` — for local development. Auto-reloads Python on change and runs the asset watcher.
 - `nginx + supervisor` — for production. Runs 24/7, handles real traffic.
 
 You can run `developer_mode = 1` with nginx/supervisor on a dev server, but never do this on a live public site.
@@ -1305,7 +1066,6 @@ bench --site mysite console
 ```
 
 ```python
-frappe.lang = "ar"
 frappe.local.lang = "ar"
 frappe._("hello")  # Returns Arabic translation if it exists
 ```
@@ -1313,15 +1073,15 @@ frappe._("hello")  # Returns Arabic translation if it exists
 ### Test Patches
 
 ```bash
-bench execute myapp.patches.v1_0.my_patch.execute
+bench --site mysite execute myapp.patches.v1_0.my_patch.execute
 ```
 
-The path is the same as what you'd put in `patches.txt`.
+The path is what you'd put in `patches.txt`, plus `.execute`.
 
 ### Test Scheduled Events
 
 ```bash
-bench trigger-scheduler-event myapp.scheduler.tasks.daily_backup
+bench --site mysite trigger-scheduler-event myapp.tasks.daily_cleanup
 ```
 
 ### Test Notifications
@@ -1366,7 +1126,7 @@ for part in msg.walk():
 
 ## 13. Useful Built-in Tools
 
-### Permission Inspector
+### Permission Inspector (v15+)
 
 URL: `/app/permission-inspector`
 
@@ -1384,26 +1144,14 @@ URL: `/app/system-console`
 
 Run Python code or SQL queries directly from the browser. Check the "Commit" checkbox to persist database changes; otherwise changes are rolled back.
 
-### Impersonate User
+### Impersonate User (v15+)
 
 URL: `/app/user/<user-name>` → click "Impersonate"
 
-Lets an admin log in as another user without knowing their password. Useful for testing. The impersonated user is notified.
+Lets the Administrator log in as another user without knowing their password, after entering a reason. Useful for testing permissions. The impersonated user is notified.
 
 ### Permitted Documents For User
 
 Report → "Permitted Documents For User"
 
 Shows only the documents a specific user can access. Useful for testing User Permissions configuration.
-
-### Commit App (Third-Party)
-
-```bash
-bench get-app --branch main The-commit-company/commit
-bench --site mysite install-app commit
-```
-
-Then visit `/commit`. Provides:
-- API explorer — lists and lets you test every API in your system
-- ERD diagram — draws your database schema
-- Bench commands cheat sheet

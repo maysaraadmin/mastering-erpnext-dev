@@ -23,9 +23,9 @@ Write-Host ""
 Write-Host "==> Syncing app files..."
 
 $Apps = @{
-    "asset_management_app"    = "projects\asset_management\asset_management_app"
-    "production_planning_app" = "projects\production_planning\production_planning_app"
-    "vendor_portal_app"       = "projects\vendor_portal\vendor_portal_app"
+    "asset_management_app"    = "projects\asset_management"
+    "production_planning_app" = "projects\production_planning"
+    "vendor_portal_app"       = "projects\vendor_portal"
 }
 
 foreach ($AppName in $Apps.Keys) {

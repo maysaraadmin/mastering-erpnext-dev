@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 
 def validate_sales_order(doc, method):
-	"""Validate sales order before saving"""
+	"""Validate sales order before saving (doc_events: validate)"""
 	# Check credit limit
 	if doc.customer and doc.grand_total:
 		check_customer_credit_limit(doc)
@@ -21,12 +21,16 @@ def validate_sales_order(doc, method):
 
 def check_customer_credit_limit(doc):
 	"""Check if customer has exceeded credit limit"""
-	customer = frappe.get_doc('Customer', doc.customer)
-	
-	if customer.credit_limit and customer.credit_limit > 0:
+	# Credit limits are stored per company in the Customer's
+	# "Customer Credit Limit" child table; ERPNext provides the lookup.
+	from erpnext.selling.doctype.customer.customer import get_credit_limit
+
+	credit_limit = get_credit_limit(doc.customer, doc.company)
+
+	if credit_limit:
 		outstanding = get_customer_outstanding(doc.customer)
-		
-		if outstanding + doc.grand_total > customer.credit_limit:
+
+		if outstanding + doc.grand_total > credit_limit:
 			frappe.msgprint(
 				_("Warning: This order will exceed customer's credit limit"),
 				indicator='orange',
@@ -48,50 +52,23 @@ def on_sales_order_submit(doc, method):
 	# Send notification to warehouse
 	send_warehouse_notification(doc)
 	
-	# Update customer statistics
-	update_customer_statistics(doc.customer)
-	
 	# Create activity log
 	create_activity_log(doc)
 
 def send_warehouse_notification(doc):
-	"""Send notification to warehouse team"""
-	warehouse_users = get_warehouse_users(doc.set_warehouse)
-	
-	if warehouse_users:
+	"""Send notification to the stock team"""
+	from frappe.utils.user import get_users_with_role
+
+	stock_managers = get_users_with_role('Stock Manager')
+
+	if stock_managers:
 		frappe.sendmail(
-			recipients=warehouse_users,
+			recipients=stock_managers,
 			subject=_('New Sales Order: {0}').format(doc.name),
 			message=_('A new sales order has been created. Please prepare items for delivery.'),
 			reference_doctype=doc.doctype,
 			reference_name=doc.name
 		)
-
-def get_warehouse_users(warehouse):
-	"""Get users assigned to warehouse"""
-	if not warehouse:
-		return []
-	
-	return frappe.get_all('Warehouse User',
-		filters={'parent': warehouse},
-		pluck='user'
-	)
-
-def update_customer_statistics(customer):
-	"""Update customer order statistics"""
-	stats = frappe.db.sql("""
-		SELECT 
-			COUNT(*) as order_count,
-			SUM(grand_total) as total_value
-		FROM `tabSales Order`
-		WHERE customer = %s AND docstatus = 1
-	""", customer, as_dict=True)
-	
-	if stats:
-		frappe.db.set_value('Customer', customer, {
-			'total_orders': stats[0].order_count,
-			'total_order_value': stats[0].total_value
-		}, update_modified=False)
 
 def create_activity_log(doc):
 	"""Create activity log entry"""
@@ -112,9 +89,6 @@ def on_payment_entry_submit(doc, method):
 	# Send payment confirmation
 	if doc.party_type == 'Customer' and doc.party:
 		send_payment_confirmation(doc)
-	
-	# Update payment statistics
-	update_payment_statistics(doc)
 
 def send_payment_confirmation(doc):
 	"""Send payment confirmation email"""
@@ -130,25 +104,6 @@ def send_payment_confirmation(doc):
 			reference_doctype=doc.doctype,
 			reference_name=doc.name
 		)
-
-def update_payment_statistics(doc):
-	"""Update payment statistics"""
-	if doc.party_type == 'Customer':
-		stats = frappe.db.sql("""
-			SELECT 
-				COUNT(*) as payment_count,
-				SUM(paid_amount) as total_paid
-			FROM `tabPayment Entry`
-			WHERE party_type = 'Customer' 
-			AND party = %s 
-			AND docstatus = 1
-		""", doc.party, as_dict=True)
-		
-		if stats:
-			frappe.db.set_value('Customer', doc.party, {
-				'total_payments': stats[0].payment_count,
-				'total_paid_amount': stats[0].total_paid
-			}, update_modified=False)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -178,13 +133,15 @@ def after_sales_order_delete(doc, method):
 	doc.name is still accessible but the record no longer exists in DB.
 	Use this for post-deletion side effects (e.g. clearing caches).
 	"""
-	# v15: frappe.cache is a property, not a method call
-	frappe.cache.delete_key(f"sales_order_summary_{doc.name}")
+	# frappe.cache() works on both v14 and v15
+	frappe.cache().delete_key(f"sales_order_summary_{doc.name}")
 
 
 # Register these in hooks.py:
 # doc_events = {
 #     "Sales Order": {
+#         "validate": "your_app.events.validate_sales_order",
+#         "on_submit": "your_app.events.on_sales_order_submit",
 #         "on_trash": "your_app.events.on_sales_order_trash",
 #         "after_delete": "your_app.events.after_sales_order_delete",
 #     }
@@ -199,17 +156,13 @@ def validate_sales_order_strict(doc, method):
 	"""
 	Validation hook that is intentionally skipped during data import.
 
-	When importing data via the Data Import tool or bench fixtures,
+	When importing data via the Data Import tool,
 	frappe.flags.in_import is set to True. Use this flag to bypass
 	expensive or context-sensitive validations that would otherwise
 	block a clean import.
 	"""
 	# Skip heavy validation during bulk data import
 	if frappe.flags.in_import:
-		return
-
-	# Also skip during automated testing when explicitly requested
-	if frappe.flags.in_test and frappe.flags.ignore_validate:
 		return
 
 	# Normal validation logic below

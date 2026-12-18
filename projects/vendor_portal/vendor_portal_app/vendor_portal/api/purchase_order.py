@@ -1,73 +1,58 @@
-# -*- coding: utf-8 -*-
-"""Purchase Order API endpoints"""
+"""Purchase Order endpoints for vendors"""
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
+from frappe.utils import escape_html, getdate
 
-@frappe.whitelist()
+from vendor_portal_app.vendor_portal.api.vendor import get_current_vendor
+
+
+def get_vendor_purchase_order(purchase_order):
+	"""Load a submitted PO only if it belongs to the calling vendor."""
+	vendor = get_current_vendor()
+	# Same error for "missing" and "not yours", so PO names cannot be probed.
+	if not frappe.db.exists(
+		"Purchase Order", {"name": purchase_order, "supplier": vendor.supplier, "docstatus": 1}
+	):
+		frappe.throw(_("Purchase Order not found"), frappe.PermissionError)
+	return frappe.get_doc("Purchase Order", purchase_order)
+
+
+@frappe.whitelist(methods=["GET"])
+@rate_limit(limit=100, seconds=60 * 60)
 def get_purchase_order_details(purchase_order):
-	"""Get detailed purchase order information"""
-	doc = frappe.get_doc('Purchase Order', purchase_order)
-	
-	# Check vendor access
-	vendor = get_current_vendor()
-	if doc.supplier != vendor:
-		frappe.throw(_("Access denied"), frappe.PermissionError)
-	
+	doc = get_vendor_purchase_order(purchase_order)
 	return {
-		'success': True,
-		'data': {
-			'name': doc.name,
-			'transaction_date': doc.transaction_date,
-			'schedule_date': doc.schedule_date,
-			'supplier': doc.supplier,
-			'grand_total': doc.grand_total,
-			'status': doc.status,
-			'items': [{
-				'item_code': item.item_code,
-				'item_name': item.item_name,
-				'qty': item.qty,
-				'rate': item.rate,
-				'amount': item.amount,
-				'received_qty': item.received_qty
-			} for item in doc.items]
-		}
+		"name": doc.name,
+		"transaction_date": doc.transaction_date,
+		"schedule_date": doc.schedule_date,
+		"grand_total": doc.grand_total,
+		"currency": doc.currency,
+		"status": doc.status,
+		"items": [
+			{
+				"item_code": item.item_code,
+				"item_name": item.item_name,
+				"qty": item.qty,
+				"rate": item.rate,
+				"amount": item.amount,
+				"received_qty": item.received_qty,
+			}
+			for item in doc.items
+		],
 	}
 
-@frappe.whitelist()
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=100, seconds=60 * 60)
 def acknowledge_purchase_order(purchase_order, acknowledgement_date, notes=None):
-	"""Vendor acknowledges receipt of purchase order"""
-	doc = frappe.get_doc('Purchase Order', purchase_order)
-	
-	# Check vendor access
-	vendor = get_current_vendor()
-	if doc.supplier != vendor:
-		frappe.throw(_("Access denied"), frappe.PermissionError)
-	
-	# Add acknowledgement
-	doc.add_comment('Comment', f"Acknowledged on {acknowledgement_date}. Notes: {notes or 'None'}")
-	
-	return {
-		'success': True,
-		'message': 'Purchase order acknowledged successfully'
-	}
-
-def get_current_vendor():
-	"""Get current vendor from session token"""
-	token = (frappe.get_request_header('Authorization') or '').replace('Bearer ', '')
-	if not token:
-		# Fallback: check frappe.local.request
-		try:
-			token = (frappe.local.request.headers.get('Authorization') or '').replace('Bearer ', '')
-		except Exception:
-			token = ''
-
-	token_data = frappe.cache().get(f"vendor_token:{token}")
-	
-	if not token_data:
-		frappe.throw(_("Invalid or expired token"), frappe.AuthenticationError)
-	
-	# token_data may be a dict (from authenticate()) or a plain string (from tests)
-	if isinstance(token_data, dict):
-		return token_data.get('vendor_name')
-	return token_data
+	"""Record the vendor's acknowledgement as a comment on the PO."""
+	doc = get_vendor_purchase_order(purchase_order)
+	doc.add_comment(
+		"Comment",
+		_("Acknowledged by vendor on {0}. Notes: {1}").format(
+			getdate(acknowledgement_date), escape_html(notes or "-")
+		),
+	)
+	return {"name": doc.name, "acknowledged": True}

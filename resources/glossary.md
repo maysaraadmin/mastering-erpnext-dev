@@ -43,7 +43,7 @@ A Python class that defines the behavior and business logic for a DocType.
 A field added to an existing DocType without modifying the core definition.
 
 **Custom Script**
-JavaScript or Python code that extends the functionality of standard DocTypes.
+The old name of **Client Script** (renamed in v13). See also **Server Script**.
 
 ## D
 
@@ -54,13 +54,16 @@ The fundamental building block in Frappe that defines the structure, behavior, a
 An instance of a DocType, representing a single record in the database.
 
 **Database**
-The system that stores all application data. Frappe uses MariaDB/MySQL by default.
+The system that stores all application data. Frappe supports MariaDB (the default, required by ERPNext) and PostgreSQL. Each site has its own database.
 
 **Dashboard**
 A visual interface that displays charts, reports, and key performance indicators.
 
 **Developer Mode**
-A setting that enables additional debugging features and disables caching for development purposes.
+A site setting (`developer_mode: 1`) that lets you create and edit standard DocTypes, reports and other records in the desk and writes them as JSON files into your app. Never enable it on production.
+
+**docstatus**
+The integer that stores a document's submission state: 0 = Draft, 1 = Submitted, 2 = Cancelled. Only submittable DocTypes go beyond 0.
 
 ## E
 
@@ -191,7 +194,7 @@ A logical grouping of related DocTypes and functionality within an app.
 A pattern used to automatically generate unique names for documents.
 
 **Node.js**
-A JavaScript runtime environment used for front-end development in Frappe.
+A JavaScript runtime. Frappe uses it to build front-end assets and to run the Socket.IO realtime server.
 
 **Notification**
 A message sent to users to inform them about important events.
@@ -232,7 +235,10 @@ A system for managing background tasks and asynchronous operations.
 ## R
 
 **Redis**
-An in-memory data structure store used for caching and session management.
+An in-memory data store. A bench runs two instances: one for the cache (including sessions) and one for the background job queue and realtime events.
+
+**Recorder**
+A built-in tool (`/app/recorder`) that records requests and background jobs with every SQL query, its duration and its EXPLAIN output.
 
 **Report**
 A formatted presentation of data from the database.
@@ -266,6 +272,12 @@ A Frappe installation with its own database and configuration.
 **Single DocType**
 A DocType that has only one record, typically used for system settings.
 
+**Submittable DocType**
+A DocType with *Is Submittable* enabled. Its documents can be submitted (docstatus 1), after which they are locked except for fields marked *Allow on Submit*, and cancelled (docstatus 2).
+
+**Server Script**
+Python code stored in the database and run in a restricted sandbox, for document events, API methods, scheduled jobs or permission queries. Disabled unless `server_script_enabled` is set.
+
 **SocketIO**
 A library that enables real-time communication between the server and client.
 
@@ -278,7 +290,7 @@ The language used to communicate with relational databases.
 A predefined format for generating documents, emails, or web pages.
 
 **Transaction DocType**
-A DocType that represents business transactions and goes through an approval workflow.
+A DocType that represents a business transaction such as a Sales Order or Journal Entry. Most are submittable; an approval **Workflow** is optional and configured separately.
 
 **Trigger**
 An event that causes specific code to be executed.
@@ -308,6 +320,9 @@ Rules that ensure data entered into the system is correct and consistent.
 **Version Control**
 A system that tracks changes to code over time.
 
+**Virtual DocType**
+A DocType with no database table. Its controller implements loading, listing and saving, so the data can come from another source.
+
 **Virtual Machine**
 A software-based computer that runs on a physical host.
 
@@ -316,8 +331,14 @@ A software-based computer that runs on a physical host.
 **Webhook**
 A mechanism for sending real-time notifications to external systems when events occur.
 
+**Whitelisted Method**
+A Python function decorated with `@frappe.whitelist()`, which makes it callable over HTTP at `/api/method/<dotted.path>`. It must check permissions itself.
+
 **Workflow**
-A sequence of steps that a document goes through during its lifecycle.
+A configurable set of states and role-restricted transitions for a DocType, stored in a workflow state field. It is separate from docstatus.
+
+**Workspace**
+A desk page that groups shortcuts, links, charts and number cards for a module or role.
 
 **Worker**
 A process that handles background tasks and job queues.

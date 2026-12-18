@@ -2,16 +2,16 @@
 
 ## What is Monkey Patching?
 
-**Monkey patching** = change a core method, function, or class **without touching the core source files**.
+**Monkey patching** = change a core method, function, or class at runtime **without editing the core source files**.
 
-In Python, functions and methods are first-class objects that can be reassigned at runtime:
+In Python, functions and methods are ordinary objects that can be reassigned:
 
 ```python
 # Original function in some_module.py
 def original_function():
     return "original behavior"
 
-# Your override
+# Your replacement
 def enhanced_function():
     return "enhanced behavior"
 
@@ -20,29 +20,32 @@ import some_module
 some_module.original_function = enhanced_function
 ```
 
+It is powerful and it is the **last resort**. Every patch is a private fork of someone else's code that breaks silently when that code changes.
+
 ---
 
 ## When to Use Monkey Patching
 
-### Good use cases:
-- **Bug fixes** — fix issues in core Frappe or third-party apps without waiting for upstream updates
-- **Feature enhancement** — add functionality to existing methods
-- **Integration requirements** — modify behavior for specific business needs
-- **Temporary workarounds** — quick fixes while waiting for proper solutions
+### Reasonable use cases
+- **Bug fixes** — a defect in Frappe or a third-party app that you cannot wait for upstream to fix
+- **Temporary workarounds** — with a ticket to remove them
+- **Instrumentation** — adding logging or timing around a function that has no hook
 
-### Avoid when:
-- **Simple customizations** — use Frappe's built-in customization features instead
-- **DocType modifications** — use Custom Fields, Custom Scripts, or DocType inheritance
-- **UI changes** — use Client Scripts or Custom Apps with proper UI extensions
-- **Performance critical paths** — monkey patching adds overhead
+### Do not use it for
+- **Document behaviour** — use `doc_events` or `override_doctype_class`
+- **API behaviour** — use `override_whitelisted_methods`
+- **Fields and form layout** — use Custom Fields and Property Setters (Chapter 29)
+- **UI changes** — use Client Scripts or your own bundle (Chapters 23 and 30)
+- **Security controls** — see "Security Is Not a Monkey-Patch Job" below
 
 ---
 
-## Frappe-Specific Override Methods
+## Prefer Frappe's Override Mechanisms
 
-### Method 1: Hook-Based Overrides (Recommended)
+Before patching, check whether Frappe already has an extension point for what you need.
 
-#### Document Events
+### Document events — add behaviour
+
 ```python
 # hooks.py
 doc_events = {
@@ -56,7 +59,8 @@ doc_events = {
 }
 ```
 
-#### Whitelisted Method Overrides
+### Whitelisted method override — replace an API endpoint
+
 ```python
 # hooks.py
 override_whitelisted_methods = {
@@ -64,643 +68,262 @@ override_whitelisted_methods = {
 }
 ```
 
-#### DocType Class Overrides
+### DocType class override — replace a controller
+
 ```python
 # hooks.py
 override_doctype_class = {
     "User": "custom_app.overrides.CustomUser"
 }
+```
 
+```python
 # custom_app/overrides.py
+import frappe
+from frappe import _
 from frappe.core.doctype.user.user import User
 
 class CustomUser(User):
     def validate(self):
-        super().validate()
-        # Your custom validation logic
-        if self.email and not self.email.endswith('@company.com'):
-            frappe.throw("Only company emails are allowed")
+        super().validate()  # Always call super() so core validation still runs
+        if self.email and not self.email.endswith("@company.com"):
+            frappe.throw(_("Only company email addresses are allowed."))
 ```
 
-### Method 2: extend_bootinfo Hook (for Boot-Time Overrides)
+Only one app's class wins for a given DocType: if two installed apps override the same DocType, the one loaded last replaces the other. Use `doc_events` when you only need to add behaviour.
 
-For core function overrides applied system-wide, use the `extend_bootinfo` hook (not `boot_session` — that is not a valid Frappe hook):
+### Boot hooks — add data to `frappe.boot`
 
-```python
-# hooks.py — correct hook name is extend_bootinfo
-extend_bootinfo = "custom_app.overrides.boot_session"
-
-# custom_app/overrides.py
-def boot_session(bootinfo):
-    """Called after login to inject data into frappe.boot on the client side."""
-    # You can add global values to bootinfo here
-    bootinfo.my_custom_config = {"feature_enabled": True}
-    
-    # For monkey patching, apply overrides at app startup instead (see after_install)
-    apply_core_overrides()
-
-def apply_core_overrides():
-    import frappe.utils
-    
-    # Store original
-    frappe.utils._original_get_url = frappe.utils.get_url
-    
-    # Replace with enhanced version
-    frappe.utils.get_url = enhanced_get_url
-
-def enhanced_get_url(*args, **kwargs):
-    result = frappe.utils._original_get_url(*args, **kwargs)
-    # Additional processing
-    return result
-```
-
-### Method 3: App Installation Hooks
+`boot_session` and `extend_bootinfo` are both valid hooks. Each registered function receives the `bootinfo` dict that is sent to the browser when the desk loads:
 
 ```python
 # hooks.py
-after_app_install = "custom_app.overrides.apply_overrides"
-before_app_uninstall = "custom_app.overrides.restore_overrides"
-
-# custom_app/overrides.py
-def apply_overrides():
-    override_core_functions()
-    override_third_party_functions()
-
-def restore_overrides():
-    restore_core_functions()
-    restore_third_party_functions()
+extend_bootinfo = "custom_app.boot.extend_bootinfo"
 ```
+
+```python
+# custom_app/boot.py
+def extend_bootinfo(bootinfo):
+    bootinfo.my_custom_config = {"feature_enabled": True}
+```
+
+These hooks are for **data**. They run each time a desk page is loaded, in whichever web process served that request, so they are the wrong place to apply a monkey patch.
 
 ---
 
-## Implementation Patterns
+## How a Python Patch Actually Behaves
 
-### Pattern 1: Simple Function Replacement
+Three facts decide whether a patch works. Most broken patches ignore at least one.
+
+**1. A patch lives in one process.**
+Assigning `module.function = replacement` changes memory in the current Python process only. A bench runs several: each Gunicorn web worker, each background worker, the scheduler, and every `bench` command. A patch applied in one of them does not exist in the others, and it is gone when the process exits. Applying a patch from `after_install`, from a `bench execute` call, or from a request handler therefore does not patch the site.
+
+**2. A patch changes one name, not every reference.**
 
 ```python
 import frappe.utils
-
-def apply_overrides():
-    # Always store original before replacing
-    if not hasattr(frappe.utils, '_original_cint'):
-        frappe.utils._original_cint = frappe.utils.cint
-    
-    frappe.utils.cint = enhanced_cint
-
-def enhanced_cint(value, default=0):
-    """Enhanced version with better error handling"""
-    try:
-        return frappe.utils._original_cint(value, default)
-    except Exception as e:
-        frappe.logger().warning(f"cint conversion failed: {e}")
-        return default
+frappe.utils.get_url = my_get_url
 ```
 
-### Pattern 2: Method Decoration
+Code that calls `frappe.utils.get_url(...)` now gets your version. Code that did `from frappe.utils import get_url` **before** your patch ran holds its own reference to the original and is unaffected. Much of Frappe and ERPNext imports names this way, so check how your target is actually called.
 
-```python
-def apply_overrides():
-    import frappe.model.document
-    
-    original_save = frappe.model.document.Document.save
-    
-    def enhanced_save(self, *args, **kwargs):
-        frappe.logger().info(f"Saving document: {self.doctype} - {self.name}")
-        return original_save(self, *args, **kwargs)
-    
-    frappe.model.document.Document.save = enhanced_save
-```
-
-### Pattern 3: Class Method Override
-
-```python
-def apply_overrides():
-    from frappe.core.doctype.user.user import User
-    
-    User._original_validate = User.validate
-    
-    def enhanced_validate(self):
-        self._original_validate()
-        # Add custom validation
-        if self.email and not self.email.endswith('@company.com'):
-            frappe.throw("Only company emails are allowed")
-    
-    User.validate = enhanced_validate
-```
-
-### Pattern 4: Security Enhancement
-
-```python
-def apply_security_overrides():
-    import frappe.auth
-    
-    original_check_password = frappe.auth.check_password
-    frappe.auth._original_check_password = original_check_password
-    
-    def enhanced_check_password(user, pwd, doctype='User', fieldname='password'):
-        if is_suspicious_login(user):
-            frappe.throw("Login temporarily blocked")
-        return frappe.auth._original_check_password(user, pwd, doctype, fieldname)
-    
-    frappe.auth.check_password = enhanced_check_password
-```
-
-### Pattern 5: Decorator-Based Override
-
-```python
-def create_override_decorator(original_func):
-    def decorator(enhancement_func):
-        def wrapper(*args, **kwargs):
-            result = enhancement_func(*args, **kwargs)
-            if result is not None:
-                return result
-            return original_func(*args, **kwargs)
-        return wrapper
-    return decorator
-
-import frappe.utils
-original_cint = frappe.utils.cint
-
-@create_override_decorator(original_cint)
-def enhanced_cint(value, default=0):
-    if isinstance(value, str) and value.startswith('SPECIAL_'):
-        return int(value.replace('SPECIAL_', ''))
-    return None  # Let original handle it
-
-frappe.utils.cint = enhanced_cint
-```
-
-### Pattern 6: Context Manager (Temporary Override)
-
-```python
-from contextlib import contextmanager
-
-@contextmanager
-def temporary_override(module, function_name, new_function):
-    original = getattr(module, function_name)
-    setattr(module, function_name, new_function)
-    try:
-        yield
-    finally:
-        setattr(module, function_name, original)
-
-# Usage — custom behavior active only in this block
-with temporary_override(frappe.utils, 'cint', custom_cint):
-    result = frappe.utils.cint("123")
-```
+**3. A patch is process-wide, not site-wide.**
+All sites on a bench share the same worker processes. Once your app's code is imported, its patches affect every site served by that process — including sites where your app is not installed — unless the patched function checks for that itself.
 
 ---
 
-## Common Use Cases
+## Where and How to Apply a Patch
 
-### Fix a third-party app bug
+Frappe has no "process started" hook. The reliable place is import time of your own package: every process that runs any of your app's code imports `custom_app/__init__.py` first.
 
 ```python
-def apply_bug_fixes():
+# custom_app/__init__.py
+__version__ = "0.0.1"
+
+from custom_app.monkey import apply_patches
+
+apply_patches()
+```
+
+Write the patching code so it can run any number of times and so the original stays reachable:
+
+```python
+# custom_app/monkey.py
+import functools
+
+
+def patch(owner, name, make_wrapper):
+    """Replace owner.<name> with make_wrapper(original), at most once per process."""
+    current = getattr(owner, name)
+    if getattr(current, "_patched_by", None) == "custom_app":
+        return  # already patched — wrapping again would stack wrappers or recurse
+    wrapper = functools.wraps(current)(make_wrapper(current))
+    wrapper._patched_by = "custom_app"
+    wrapper._original = current
+    setattr(owner, name, wrapper)
+
+
+def apply_patches():
+    # Import targets inside the function: importing the package must stay cheap
+    # and must not fail when a target app is missing.
     try:
-        import third_party_app.utils
-        
-        third_party_app.utils._original_buggy_function = third_party_app.utils.buggy_function
-        
-        def fixed_function(*args, **kwargs):
-            if not args or not isinstance(args[0], str):
-                return None
-            return third_party_app.utils._original_buggy_function(*args, **kwargs)
-        
-        third_party_app.utils.buggy_function = fixed_function
-        
+        import third_party_app.utils as target
     except ImportError:
-        pass  # Third-party app not installed
+        return  # third-party app is not on this bench
+
+    patch(target, "buggy_function", _fix_buggy_function)
+
+
+def _fix_buggy_function(original):
+    """
+    Wraps third_party_app.utils.buggy_function.
+
+    Why: upstream raises TypeError when the first argument is None (issue link here).
+    Remove when: third_party_app >= x.y, which contains the fix.
+    """
+    import frappe
+
+    def wrapper(*args, **kwargs):
+        # The patch is process-wide; behave normally for sites without our app
+        if "custom_app" not in frappe.get_installed_apps():
+            return original(*args, **kwargs)
+        if not args or args[0] is None:
+            return None
+        return original(*args, **kwargs)
+
+    return wrapper
 ```
 
-### Add logging to core functions
+Why each part is there:
+
+- **The `_patched_by` guard** makes the patch idempotent. The common alternative — `module._original_f = module.f; module.f = wrapper` with no guard — stores the wrapper as the "original" the second time it runs, and the wrapper then calls itself until Python raises `RecursionError`.
+- **The wrapper calls the original** instead of copying its body, so upstream changes inside the function still apply.
+- **The docstring** records why the patch exists and when to delete it.
+- **Nothing restores the original on uninstall.** When the app is removed its code is no longer imported, and the patch disappears at the next restart.
+
+### Wrapping a method
+
+The same helper works for methods; the wrapper receives `self` as its first argument:
 
 ```python
-import time
+def _log_slow_calls(original):
+    import time
+    import frappe
 
-def add_logging_overrides():
-    import frappe.model.document
-    
-    original_insert = frappe.model.document.Document.insert
-    
-    def logged_insert(self, *args, **kwargs):
-        start_time = time.time()
+    def wrapper(self, *args, **kwargs):
+        start = time.monotonic()
         try:
-            result = original_insert(self, *args, **kwargs)
-            duration = time.time() - start_time
-            frappe.logger().info(f"Document inserted: {self.doctype} - {self.name} ({duration:.2f}s)")
-            return result
-        except Exception as e:
-            frappe.logger().error(f"Document insert failed: {self.doctype} - {e}")
-            raise
-    
-    frappe.model.document.Document.insert = logged_insert
+            return original(self, *args, **kwargs)
+        finally:
+            elapsed = time.monotonic() - start
+            if elapsed > 1:
+                frappe.logger("custom_app").warning(f"{type(self).__name__} call took {elapsed:.2f}s")
+
+    return wrapper
+
+# in apply_patches():
+#   from third_party_app.services import Importer
+#   patch(Importer, "run", _log_slow_calls)
 ```
+
+For a DocType controller, use `override_doctype_class` instead of patching the class.
+
+### The limit you cannot code around
+
+A process only applies the patch when it first imports your package. Frappe caches the merged hooks in Redis, so a freshly started worker can begin serving requests without having imported your app yet; until something does import it, the original function runs. A monkey patch therefore gives you "usually", not "always". If the behaviour must hold from the first request, it needs a real hook or an upstream change.
+
+---
+
+## Temporary Patches in Tests
+
+For tests, use the standard library. It restores the original automatically, even when the test fails:
+
+```python
+from unittest.mock import patch
+
+import frappe.utils
+
+def test_handles_missing_site_url():
+    with patch.object(frappe.utils, "get_url", return_value="https://example.test"):
+        assert build_link("/app/item") == "https://example.test/app/item"
+```
+
+---
+
+## Security Is Not a Monkey-Patch Job
+
+Do not replace `frappe.auth` functions or `frappe.handler.handle` to add rate limiting, login throttling or IP filtering. Given the limits above, such a patch can be absent in some processes, and it breaks without warning when Frappe changes the function. Frappe ships these controls:
+
+| Need | Built-in |
+|------|----------|
+| Rate-limit an endpoint | `@rate_limit(limit=5, seconds=60)` from `frappe.rate_limiter` (Chapter 26) |
+| Lock out repeated failed logins | System Settings → "Allow Consecutive Login Attempts" and "Allow Login After Fail" |
+| Restrict a user to IP addresses | User → "Restrict IP" |
+| Custom request authentication | `auth_hooks` in `hooks.py` (Chapter 18) |
+| Run a check on every request | `before_request` in `hooks.py` (Chapter 18) |
 
 ---
 
 ## Best Practices
 
-### 1. Always backup original functions
-```python
-# Good
-if not hasattr(module, '_original_function'):
-    module._original_function = module.function
-
-# Bad — direct replacement without backup
-module.function = new_function
-```
-
-### 2. Implement proper error handling
-```python
-def apply_overrides():
-    try:
-        import target_module
-        target_module.function = enhanced_function
-        frappe.logger().info("Successfully applied override")
-    except ImportError:
-        frappe.logger().warning("Target module not found")
-    except Exception as e:
-        frappe.logger().error(f"Failed to apply override: {e}")
-```
-
-### 3. Provide restoration functions
-```python
-def restore_overrides():
-    try:
-        import target_module
-        if hasattr(target_module, '_original_function'):
-            target_module.function = target_module._original_function
-            delattr(target_module, '_original_function')
-    except Exception as e:
-        frappe.logger().error(f"Failed to restore override: {e}")
-```
-
-### 4. Document your overrides thoroughly
-```python
-def enhanced_function(*args, **kwargs):
-    """
-    Enhanced version of original_module.function
-    
-    Changes:
-    - Added input validation
-    - Improved error handling
-    - Added logging
-    
-    Original: original_module.function
-    """
-    pass
-```
-
-### 5. Use conditional overrides
-```python
-def apply_overrides():
-    if frappe.conf.get('enable_custom_overrides'):
-        apply_user_overrides()
-    
-    if 'third_party_app' in frappe.get_installed_apps():
-        apply_third_party_overrides()
-```
+1. **Exhaust the hooks first** — `doc_events`, `override_doctype_class`, `override_whitelisted_methods`
+2. **Apply at import time of your package**, never from install hooks, boot hooks or request handlers
+3. **Make every patch idempotent** and keep a reference to the original
+4. **Wrap, don't copy** — call the original from your wrapper
+5. **Check how the target is imported** — `from x import f` call sites are not affected
+6. **Guard per site** on multi-site benches
+7. **Document why and until when** in the wrapper's docstring
+8. **Re-test every patch after each Frappe/ERPNext upgrade** — a renamed or re-signatured target fails at runtime, not at install
 
 ---
 
 ## Troubleshooting
 
-### Override not applied
-```python
-# Problem: Override applied too late
-# Solution: Use after_install hook or extend_bootinfo
-# Note: boot_session is NOT a valid Frappe hook — use extend_bootinfo instead
-extend_bootinfo = "custom_app.overrides.apply_overrides"
-```
+### The patch has no effect
+- The calling code imported the function by name before your patch ran (fact 2). Patch the name in the module that *uses* it, or find another approach.
+- The process has not imported your app yet (see "The limit you cannot code around").
+- You applied it somewhere that runs in a different process (fact 1).
 
-### Circular import
-```python
-# Problem: Importing module causes circular dependency
-# Solution: Import inside function, not at module level
-def apply_overrides():
-    import target_module  # Import here
-    target_module.function = enhanced_function
-```
+### `RecursionError` after a while
+The patch is applied more than once without a guard and the "original" it saved is its own wrapper. Use the `patch()` helper above.
 
-### Override conflicts (multiple apps)
-```python
-def apply_overrides():
-    import target_module
-    
-    # Check if already overridden by another app
-    if hasattr(target_module.function, '__name__'):
-        if 'enhanced' in target_module.function.__name__:
-            frappe.logger().warning("Function already overridden by another app")
-            return
-    
-    target_module.function = enhanced_function
-```
+### Circular import when the app loads
+Import the target module inside `apply_patches()`, not at the top of the file.
+
+### Two apps patch the same function
+With the helper above both wrappers apply, each around the previous one, in the order the apps are imported. If they must not both run, the two apps need to agree on one owner — this cannot be detected reliably at runtime.
 
 ---
 
 ## Summary
 
-Monkey patching is powerful but should be used carefully. Always prefer Frappe's built-in customization methods. When you must monkey patch:
+Monkey patching changes behaviour for which Frappe offers no hook, at a price: the patch is per process, only affects call sites that look the name up at call time, applies to every site on the bench, and breaks silently on upgrade. Use Frappe's override hooks whenever they fit. When you must patch, do it at import time of your package, idempotently, by wrapping the original, and write down when the patch can be deleted.
 
-- Always backup original functions
-- Use proper error handling
-- Document your changes completely (the next developer will need it)
-- Provide restoration mechanisms for when the app is uninstalled
-- Test thoroughly, especially in production-like environments
-
+JavaScript can be patched the same way (replacing a class or function on the `frappe` namespace from your bundle); Chapter 30 shows two examples.
 
 ---
 
-## Addendum: Source Article Insights
+## Exercises
 
-### What is Monkey Patching?
+**Exercise 24.1 — Find the hook.**
+Starting state: three requirements — (a) block saving a Customer without a tax ID, (b) change what a standard whitelisted method returns, (c) add a method to the Sales Invoice controller that a print format can call.
+Acceptance criteria:
+- Each requirement is implemented with a hook, with no assignment to any attribute of a Frappe or ERPNext module or class.
+- You can name, for each, which hook you used and why a monkey patch would have been worse.
 
-Monkey patching means **changing core code (methods, functions, classes) without touching the core files**. In Python, functions and methods are first-class objects that can be reassigned at runtime.
+**Exercise 24.2 — Make a patch idempotent.**
+Starting state: an `apply_patches()` that does `mod._original_f = mod.f; mod.f = wrapper` and is called from two places.
+Acceptance criteria:
+- Calling `apply_patches()` ten times in one process leaves exactly one wrapper around the original.
+- Calling the patched function does not raise `RecursionError`.
+- A test proves both points.
 
-```python
-# The concept in plain Python
-import some_module
-
-# Original behavior
-some_module.original_function()  # returns "original"
-
-# Monkey patch — replace it
-def my_version():
-    return "enhanced"
-
-some_module.original_function = my_version
-
-# Now all callers get the new behavior
-some_module.original_function()  # returns "enhanced"
-```
-
-**When to use it:**
-- Fix bugs in core Frappe or third-party apps without waiting for upstream
-- Add logging or monitoring to existing functions
-- Implement security checks (rate limiting, IP filtering)
-- Temporary workarounds while a proper fix is in progress
-
-**When NOT to use it:**
-- Simple DocType customizations → use Custom Fields instead
-- UI changes → use Client Scripts instead
-- Adding fields → use Custom Fields instead
-- Overriding document behavior → use `override_doctype_class` hook instead
+**Exercise 24.3 — Show the import-binding problem.**
+Starting state: module A defines `f`; module B does `from A import f` and calls it; module C calls `A.f()`.
+Acceptance criteria:
+- After patching `A.f`, a test shows C gets the new behaviour and B still gets the old one.
+- You change the patch (not B or C) so that both get the new behaviour, and explain in one sentence why that works.
 
 ---
 
-### Frappe's Built-in Override Mechanisms (Prefer These First)
-
-Before monkey patching, check if Frappe has a cleaner hook for your use case:
-
-```python
-# hooks.py
-
-# 1. Override a whitelisted API method
-override_whitelisted_methods = {
-    "frappe.desk.doctype.event.event.get_events": "my_app.overrides.custom_get_events"
-}
-
-# 2. Override a DocType's controller class (replaces the class entirely)
-override_doctype_class = {
-    "User": "my_app.overrides.CustomUser",
-    "Sales Order": "my_app.overrides.CustomSalesOrder"
-}
-
-# 3. Extend a DocType's class with a mixin (v16+ — preferred over override_doctype_class)
-# Allows multiple apps to extend the same DocType without conflicts
-extend_doctype_class = {
-    "User": ["my_app.overrides.UserMixin"],
-    "Sales Order": ["my_app.overrides.SalesOrderMixin"]
-}
-
-# 4. Document event hooks (for adding behavior, not replacing)
-doc_events = {
-    "Customer": {
-        "before_save": "my_app.overrides.before_save_customer"
-    }
-}
-```
-
-```python
-# my_app/overrides.py
-
-# DocType class override — cleanest pattern
-from frappe.core.doctype.user.user import User
-
-class CustomUser(User):
-    def validate(self):
-        super().validate()  # Always call super() first
-        if self.email and not self.email.endswith("@company.com"):
-            frappe.throw("Only company email addresses are allowed.")
-
-    def on_update(self):
-        super().on_update()
-        # Additional logic after user update
-        sync_to_external_system(self)
-```
-
----
-
-### True Monkey Patching Patterns
-
-When you need to replace a function that has no hook:
-
-**Pattern 1: Simple function replacement**
-
-```python
-# my_app/overrides.py
-import frappe.utils
-
-def apply_overrides():
-    # Always store the original before replacing
-    if not hasattr(frappe.utils, "_original_cint"):
-        frappe.utils._original_cint = frappe.utils.cint
-
-    frappe.utils.cint = enhanced_cint
-
-def enhanced_cint(value, default=0):
-    """Enhanced cint with better error handling."""
-    try:
-        return frappe.utils._original_cint(value, default)
-    except Exception as e:
-        frappe.logger().warning(f"cint conversion failed for value={value!r}: {e}")
-        return default
-```
-
-**Pattern 2: Method decoration (wrapping, not replacing)**
-
-```python
-def apply_overrides():
-    import frappe.model.document
-
-    original_save = frappe.model.document.Document.save
-
-    def logged_save(self, *args, **kwargs):
-        frappe.logger().info(f"Saving {self.doctype} - {self.name}")
-        result = original_save(self, *args, **kwargs)
-        frappe.logger().info(f"Saved {self.doctype} - {self.name}")
-        return result
-
-    frappe.model.document.Document.save = logged_save
-```
-
-**Pattern 3: Security enhancement**
-
-```python
-def apply_security_overrides():
-    import frappe.handler
-
-    original_handle = frappe.handler.handle
-
-    def secure_handle():
-        # Add rate limiting
-        if is_rate_limited(frappe.session.user):
-            frappe.throw("Too many requests. Please wait.")
-
-        # Add IP blocking
-        if is_blocked_ip(frappe.local.request_ip):
-            frappe.throw("Access denied from this IP address.")
-
-        return original_handle()
-
-    frappe.handler.handle = secure_handle
-```
-
----
-
-### When to Apply Overrides
-
-Use the `extend_bootinfo` hook to run code at session startup (note: `boot_session` is **not** a valid Frappe hook — the correct hook name is `extend_bootinfo`):
-
-```python
-# hooks.py
-extend_bootinfo = "my_app.overrides.apply_all_overrides"
-```
-
-```python
-# my_app/overrides.py
-def apply_all_overrides():
-    """Apply all monkey patches. Called once per session startup."""
-    try:
-        apply_security_overrides()
-        apply_bug_fixes()
-        frappe.logger().info("Custom overrides applied successfully.")
-    except Exception:
-        frappe.log_error(frappe.get_traceback(), "Failed to apply overrides")
-```
-
-**Alternative: Apply on app install/uninstall:**
-
-```python
-# hooks.py
-after_app_install = "my_app.overrides.apply_overrides"
-before_app_uninstall = "my_app.overrides.restore_overrides"
-```
-
-```python
-def restore_overrides():
-    """Restore original functions when app is uninstalled."""
-    import frappe.utils
-    if hasattr(frappe.utils, "_original_cint"):
-        frappe.utils.cint = frappe.utils._original_cint
-        delattr(frappe.utils, "_original_cint")
-```
-
----
-
-### Best Practices
-
-**1. Always backup the original:**
-
-```python
-# Good
-if not hasattr(module, "_original_function"):
-    module._original_function = module.function
-module.function = enhanced_function
-
-# Bad — no way to restore
-module.function = enhanced_function
-```
-
-**2. Handle import errors gracefully:**
-
-```python
-def apply_third_party_fix():
-    try:
-        import third_party_app.utils
-        third_party_app.utils._original = third_party_app.utils.buggy_function
-        third_party_app.utils.buggy_function = fixed_function
-    except ImportError:
-        pass  # Third-party app not installed — skip
-```
-
-**3. Check for existing overrides (avoid double-patching):**
-
-```python
-def apply_overrides():
-    import target_module
-    # Don't patch if already patched
-    if hasattr(target_module, "_original_function"):
-        return
-    target_module._original_function = target_module.function
-    target_module.function = enhanced_function
-```
-
-**4. Use context managers for temporary overrides (testing):**
-
-```python
-from contextlib import contextmanager
-
-@contextmanager
-def temporary_override(module, function_name, new_function):
-    original = getattr(module, function_name)
-    setattr(module, function_name, new_function)
-    try:
-        yield
-    finally:
-        setattr(module, function_name, original)
-
-# Usage in tests
-with temporary_override(frappe.utils, "cint", mock_cint):
-    result = frappe.utils.cint("test")
-```
-
-**5. Document everything:**
-
-```python
-def enhanced_get_user_permissions(user):
-    """
-    Enhanced version of frappe.permissions.get_user_permissions.
-
-    Changes from original:
-    - Added caching layer (5-minute TTL)
-    - Added logging for permission denials
-    - Fixed edge case with None user parameter
-
-    Original: frappe.permissions.get_user_permissions
-    Applied in: my_app.overrides.apply_overrides
-    """
-    pass
-```
-
----
-
-### Conditional Overrides
-
-Only apply overrides when certain conditions are met:
-
-```python
-def apply_overrides():
-    # Only apply if feature flag is enabled
-    if frappe.conf.get("enable_custom_auth"):
-        apply_auth_override()
-
-    # Only apply if third-party app is installed
-    if "third_party_app" in frappe.get_installed_apps():
-        apply_third_party_fix()
-
-    # Only apply in production
-    if not frappe.conf.get("developer_mode"):
-        apply_production_security()
-```
+**Next Chapter**: Advanced Bench — commands, architecture, and process management.

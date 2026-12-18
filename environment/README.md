@@ -5,7 +5,7 @@ Scripts for setting up and testing the book's code against a running ERPNext ins
 ## Prerequisites
 
 - Docker with frappe_docker running (`docker ps` shows a `backend` container)
-- The three project apps are in `projects/` (they are — this repo includes them)
+- The site has ERPNext installed (the three apps in `projects/` depend on it)
 
 ## Scripts
 
@@ -43,7 +43,7 @@ bash environment/console.sh mysite.localhost backend
 
 ```bash
 # Sync changes into the container
-docker cp projects/asset_management/asset_management_app/. \
+docker cp projects/asset_management/. \
     backend:/home/frappe/frappe-bench/apps/asset_management_app/
 
 # Restart workers

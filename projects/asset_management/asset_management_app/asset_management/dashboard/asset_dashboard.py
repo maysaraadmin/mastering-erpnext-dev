@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Asset Management Dashboard
-Chapter 11: Real-time asset tracking dashboard
+Real-time asset tracking dashboard (Asset Management project)
 """
 
 import frappe
@@ -10,6 +10,7 @@ from frappe.utils import flt, getdate, today
 @frappe.whitelist()
 def get_dashboard_data():
 	"""Get comprehensive dashboard data"""
+	frappe.only_for(("Asset Manager", "System Manager"))
 	return {
 		'summary': get_asset_summary(),
 		'by_category': get_assets_by_category(),
@@ -27,7 +28,7 @@ def get_asset_summary():
 			SUM(purchase_amount) as total_purchase_value,
 			SUM(current_value) as total_current_value,
 			SUM(accumulated_depreciation) as total_depreciation
-		FROM `tabAsset`
+		FROM `tabTracked Asset`
 		WHERE docstatus < 2
 	""", as_dict=1)[0]
 	
@@ -40,7 +41,7 @@ def get_assets_by_category():
 			asset_category,
 			COUNT(*) as count,
 			SUM(current_value) as total_value
-		FROM `tabAsset`
+		FROM `tabTracked Asset`
 		WHERE docstatus < 2
 		GROUP BY asset_category
 		ORDER BY count DESC
@@ -53,15 +54,15 @@ def get_assets_by_status():
 		SELECT 
 			status,
 			COUNT(*) as count
-		FROM `tabAsset`
+		FROM `tabTracked Asset`
 		WHERE docstatus < 2
 		GROUP BY status
 	""", as_dict=1)
 
 def get_utilization_data():
 	"""Get asset utilization statistics"""
-	total_assets = frappe.db.count('Asset', {'status': ['in', ['Available', 'Assigned']]})
-	assigned_assets = frappe.db.count('Asset', {'status': 'Assigned'})
+	total_assets = frappe.db.count('Tracked Asset', {'status': ['in', ['Available', 'In Use']]})
+	assigned_assets = frappe.db.count('Tracked Asset', {'status': 'In Use'})
 	
 	utilization_rate = (assigned_assets / total_assets * 100) if total_assets > 0 else 0
 	
@@ -78,7 +79,7 @@ def get_maintenance_due_count():
 	
 	count = frappe.db.sql("""
 		SELECT COUNT(DISTINCT asset)
-		FROM `tabAsset Maintenance`
+		FROM `tabTracked Asset Maintenance`
 		WHERE next_maintenance_date <= %s
 		AND maintenance_status != 'Completed'
 	""", add_days(today(), 7))[0][0]
@@ -91,11 +92,11 @@ def get_depreciation_trend():
 	
 	data = []
 	for i in range(12, 0, -1):
-		month_date = getdate(add_months(today(), -i))  # add_months returns str in v16
+		month_date = getdate(add_months(today(), -i))
 		
 		total_depreciation = frappe.db.sql("""
 			SELECT SUM(accumulated_depreciation)
-			FROM `tabAsset`
+			FROM `tabTracked Asset`
 			WHERE purchase_date <= %s
 		""", month_date)[0][0] or 0
 		
