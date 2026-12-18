@@ -91,7 +91,7 @@ jobs:
           # place it in apps/, install it into the bench virtualenv, register it.
           cp -r "$GITHUB_WORKSPACE/$APP_PATH" "apps/$APP_NAME"
           bench pip install -e "apps/$APP_NAME"
-          echo "$APP_NAME" >> sites/apps.txt
+          printf '\n%s\n' "$APP_NAME" >> sites/apps.txt   # apps.txt may not end in a newline
 
       - name: Create test site
         working-directory: /home/runner/frappe-bench

@@ -81,7 +81,7 @@ jobs:
           for NAME in $APPS; do
             cp -r "$GITHUB_WORKSPACE/projects/$NAME" "apps/${NAME}_app"
             bench pip install -e "apps/${NAME}_app"
-            echo "${NAME}_app" >> sites/apps.txt
+            printf '\n%s\n' "${NAME}_app" >> sites/apps.txt   # apps.txt may not end in a newline
           done
           # The chapter 15 tests are written to be copied into an app.
           cp "$GITHUB_WORKSPACE"/chapter-15-automated-testing/tests/test_*.py \
