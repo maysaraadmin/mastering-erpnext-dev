@@ -35,12 +35,14 @@ for APP in asset_management_app production_planning_app vendor_portal_app; do
         production_planning_app) SRC="$REPO_ROOT/projects/production_planning" ;;
         vendor_portal_app)      SRC="$REPO_ROOT/projects/vendor_portal" ;;
     esac
-    docker cp "$SRC/." "$CONTAINER:/home/frappe/frappe-bench/apps/$APP/"
+    # Replace the folder: "docker cp dir/." is rewritten by Git Bash on Windows and nests the copy.
+    docker exec -u root "$CONTAINER" bash -c "rm -rf /home/frappe/frappe-bench/apps/$APP"
+    docker cp "$SRC" "$CONTAINER:/home/frappe/frappe-bench/apps/$APP"
 done
 
 # Also sync the chapter-15 standalone tests
-docker cp "$REPO_ROOT/chapter-15-automated-testing/tests/." \
-    "$CONTAINER:/home/frappe/frappe-bench/apps/asset_management_app/asset_management_app/asset_management/tests/"
+docker cp "$REPO_ROOT/chapter-15-automated-testing/tests" \
+    "$CONTAINER:/home/frappe/frappe-bench/apps/asset_management_app/asset_management_app/asset_management/tests"
 
 echo ""
 
@@ -48,7 +50,7 @@ if [ -n "$APP_FILTER" ]; then
     echo "==> Running tests for: $APP_FILTER"
     docker exec "$CONTAINER" bash -c \
         "cd /home/frappe/frappe-bench && \
-         bench --site $SITE_NAME run-tests --app $APP_FILTER --verbose"
+         bench --site $SITE_NAME run-tests --app $APP_FILTER"
 else
     echo "==> Running tests for all book apps..."
     for APP in asset_management_app production_planning_app vendor_portal_app; do
@@ -56,9 +58,9 @@ else
         echo "── $APP ──────────────────────────────────────"
         docker exec "$CONTAINER" bash -c \
             "cd /home/frappe/frappe-bench && \
-             bench --site $SITE_NAME run-tests --app $APP --verbose" || true
+             bench --site $SITE_NAME run-tests --app $APP" || FAILED=1
     done
 fi
 
 echo ""
-echo "✓ Test run complete."
+[ -z "${FAILED:-}" ] && echo "✓ All test runs passed." || { echo "✗ At least one app had failing tests."; exit 1; }

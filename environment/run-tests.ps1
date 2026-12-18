@@ -38,7 +38,7 @@ Write-Host ""
 # ── Run tests ──────────────────────────────────────────────
 if ($App -ne "") {
     Write-Host "==> Running tests for: $App"
-    docker exec $Container bash -c "cd /home/frappe/frappe-bench && bench --site $SiteName run-tests --app $App --verbose 2>&1"
+    docker exec $Container bash -c "cd /home/frappe/frappe-bench && bench --site $SiteName run-tests --app $App 2>&1"
 } else {
     Write-Host "==> Running tests for all book apps..."
     foreach ($AppName in $Apps.Keys) {

@@ -5,7 +5,10 @@
 # frappe_docker bench container.
 #
 # Usage (run from your HOST machine, repo root):
-#   bash environment/install-book-apps.sh [SITE_NAME] [CONTAINER]
+#   bash environment/install-book-apps.sh [SITE_NAME] [CONTAINER] [OTHER_CONTAINERS...]
+#
+# OTHER_CONTAINERS: the worker and scheduler containers. They run the apps'
+# background jobs and scheduled tasks, so they need the code too.
 #
 # Defaults:
 #   SITE_NAME  = frontend   (frappe_docker default)
@@ -38,7 +41,10 @@ for APP in asset_management_app production_planning_app vendor_portal_app; do
     esac
 
     echo "  Copying $APP..."
-    docker cp "$SRC" "$CONTAINER:/home/frappe/frappe-bench/apps/$APP"
+    for C in "$CONTAINER" "${@:3}"; do
+        docker exec -u root "$C" bash -c "rm -rf /home/frappe/frappe-bench/apps/$APP"
+        docker cp "$SRC" "$C:/home/frappe/frappe-bench/apps/$APP"
+    done
 done
 
 # ── 2. pip-install each app (editable) ─────────────────────
@@ -47,8 +53,10 @@ echo "==> Installing apps into bench Python environment..."
 
 for APP in asset_management_app production_planning_app vendor_portal_app; do
     echo "  pip install -e $APP"
-    docker exec "$CONTAINER" bash -c \
-        "cd /home/frappe/frappe-bench && ./env/bin/pip install -e apps/$APP -q"
+    for C in "$CONTAINER" "${@:3}"; do
+        docker exec "$C" bash -c \
+            "cd /home/frappe/frappe-bench && ./env/bin/pip install -e apps/$APP -q"
+    done
 done
 
 # ── 3. Add apps to apps.txt ────────────────────────────────
@@ -84,7 +92,10 @@ docker exec "$CONTAINER" bash -c \
     "cd /home/frappe/frappe-bench && bench --site $SITE_NAME clear-cache"
 
 echo ""
+[ $# -gt 2 ] && docker restart "${@:3}" > /dev/null
+
 echo "✓ All three apps installed successfully on site: $SITE_NAME"
+echo "  The apps live inside the containers: re-run this script if the containers are recreated."
 echo ""
 echo "Next steps:"
 echo "  Open ERPNext → http://localhost:8080  (or your frappe_docker port)"

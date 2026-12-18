@@ -1,4 +1,7 @@
-"""Unit tests for the Production Schedule controller logic (no fixtures needed)."""
+"""Unit tests for the Production Schedule controller logic (no fixtures needed).
+
+Kept outside the doctype folder on purpose: a test file there makes the runner create
+ERPNext test records for every linked DocType first, which fails on a normal site."""
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
