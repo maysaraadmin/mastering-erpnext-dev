@@ -2,38 +2,31 @@
  * API Call Examples
  * Chapter 7: Client-Side Mastery
  * 
- * Demonstrates frappe.call() patterns with version compatibility notes
+ * Demonstrates frappe.call() patterns for Frappe v14 and v15.
  * 
- * VERSION COMPATIBILITY:
- * ====================
- * This module works with Frappe v14, v15, and v16:
- * 
- * - v14: Uses cur_frm.cscript pattern (legacy)
- * - v15/v16: Uses frappe.ui.form.on pattern (modern)
- * - All versions: frappe.call() API remains consistent
- * 
- * Best practice: Always use frappe.ui.form.on for new development
- * 
- * SECURITY NOTES:
- * ===============
- * - Always validate API responses
- * - Include error callbacks for production code
- * - Use frappe.whitelist() on server-side methods
+ * - frappe.call() can only reach server functions decorated with
+ *   @frappe.whitelist(); the server must check permissions itself.
+ * - Frappe already shows the server's error message when a call fails;
+ *   add an error callback when you need to clean up or say more.
+ * - Methods under custom_app.api.* are functions you write yourself.
  */
 
 // Example 1: Basic API Call
-function get_customer_balance(customer) {
+// frappe.client.get_count is a whitelisted framework method; it applies the
+// current user's permissions.
+function show_draft_order_count(customer) {
 	frappe.call({
-		method: 'erpnext.accounts.utils.get_balance_on',
+		method: 'frappe.client.get_count',
 		args: {
-			party_type: 'Customer',
-			party: customer,
-			date: frappe.datetime.get_today()
+			doctype: 'Sales Order',
+			filters: {
+				customer: customer,
+				docstatus: 0
+			}
 		},
 		callback: function(r) {
-			if (r.message) {
-				frappe.msgprint(__('Customer Balance: {0}', [format_currency(r.message)]));
-			}
+			// The server's return value is always in r.message
+			frappe.msgprint(__('Draft Sales Orders: {0}', [r.message || 0]));
 		}
 	});
 }
@@ -112,19 +105,16 @@ async function process_bulk_orders(orders) {
 }
 
 // Example 5: API Call with Progress Indicator
+// frappe.call has no progress option. The server reports progress with
+//   frappe.publish_realtime('import_progress', {'current': i, 'total': n}, user=frappe.session.user)
+// and the client listens for that event.
 function import_bulk_data(file_url) {
-	let progress_dialog = new frappe.ui.Dialog({
-		title: __('Importing Data'),
-		fields: [
-			{
-				fieldname: 'progress_html',
-				fieldtype: 'HTML',
-				options: '<div class="progress"><div class="progress-bar" style="width: 0%">0%</div></div>'
-			}
-		]
-	});
+	const title = __('Importing Data');
 	
-	progress_dialog.show();
+	frappe.realtime.off('import_progress');
+	frappe.realtime.on('import_progress', function(data) {
+		frappe.show_progress(title, data.current, data.total);
+	});
 	
 	frappe.call({
 		method: 'custom_app.api.import_data',
@@ -133,16 +123,12 @@ function import_bulk_data(file_url) {
 		},
 		callback: function(r) {
 			if (r.message) {
-				progress_dialog.hide();
 				frappe.msgprint(__('Import completed: {0} records', [r.message.count]));
 			}
 		},
-		// Update progress
-		progress: function(progress) {
-			let percent = Math.round(progress * 100);
-			progress_dialog.fields_dict.progress_html.$wrapper.find('.progress-bar')
-				.css('width', percent + '%')
-				.text(percent + '%');
+		always: function() {
+			frappe.realtime.off('import_progress');
+			frappe.hide_progress();
 		}
 	});
 }
@@ -175,10 +161,8 @@ async function update_multiple_records(records) {
 	frappe.show_alert(__('All records updated'), 5);
 }
 
-// Example 7: frappe.ui.form.on Pattern (Recommended Modern Approach)
-// Use frappe.ui.form.on instead of the older cur_frm.cscript pattern.
-// frappe.ui.form.on is event-driven, supports multiple handlers, and is
-// the standard in Frappe v14/v15.
+// Example 7: Calling the Server from a Form Event
+// Register handlers with frappe.ui.form.on (not the legacy cur_frm.cscript).
 frappe.ui.form.on('Sales Order', {
 	customer: function(frm) {
 		// Triggered when the customer field changes
@@ -188,11 +172,11 @@ frappe.ui.form.on('Sales Order', {
 				args: {
 					doctype: 'Customer',
 					filters: { name: frm.doc.customer },
-					fieldname: ['credit_limit', 'customer_group']
+					fieldname: ['territory', 'customer_group']
 				},
 				callback: function(r) {
 					if (r.message) {
-						frm.set_value('credit_limit', r.message.credit_limit);
+						frm.set_value('territory', r.message.territory);
 					}
 				},
 				// Always add an error callback for production code
@@ -214,48 +198,24 @@ frappe.ui.form.on('Sales Order', {
 	}
 });
 
-// Example 8: frappe.provide (Legacy Pattern — Avoid in New Code)
-// The older frappe.provide / cur_frm.cscript approach is still functional
-// but is considered legacy. Shown here for reference when maintaining
-// older customizations.
-//
-// frappe.provide('frappe.ui.form.cscript');
-// frappe.ui.form.cscript['Sales Order'] = frappe.ui.form.cscript['Sales Order'] || {};
-// frappe.ui.form.cscript['Sales Order'].customer = function(doc, cdt, cdn) {
-//     // Legacy handler — prefer frappe.ui.form.on above
-// };
-
-// Example 9: Modern form handling with version compatibility
-// Always include an error callback when the result is critical to UX.
-// NOTE: cur_frm is legacy pattern. Modern Frappe uses frm parameter in form events.
-function submit_custom_action(doc_name) {
+// Example 8: Action Button Handler
+// Pass frm in from the form event instead of relying on the global cur_frm.
+function submit_custom_action(frm) {
 	frappe.call({
 		method: 'custom_app.api.perform_action',
-		args: { name: doc_name },
+		args: { name: frm.doc.name },
 		freeze: true,
 		freeze_message: __('Processing...'),
 		callback: function(r) {
 			if (r.message && r.message.success) {
 				frappe.show_alert({ message: __('Action completed'), indicator: 'green' });
-				// Modern approach: Use frm parameter in form events
-				// For standalone calls, check if cur_frm exists (legacy compatibility)
-				if (typeof cur_frm !== 'undefined') {
-					cur_frm.reload_doc();
-				} else {
-					// Alternative: reload current page
-					window.location.reload();
-				}
+				frm.reload_doc();
 			}
 		},
-		error: function(r) {
-			// r.exc contains the server-side traceback (in developer mode)
-			frappe.msgprint({
-				title: __('Action Failed'),
-				message: r.exc
-					? __('Server error occurred. Check error logs.')
-					: __('An unexpected error occurred.'),
-				indicator: 'red'
-			});
+		error: function() {
+			// Runs when the request fails; Frappe has already shown the
+			// server's error message.
+			frappe.show_alert({ message: __('Action failed'), indicator: 'red' });
 		}
 	});
 }

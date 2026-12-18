@@ -17,27 +17,7 @@ By the end of this chapter, you will master:
 
 **Why Bench Uses Multi-Site Architecture**
 
-Bench's multi-site architecture is a deliberate design choice that enables professional development workflows:
-
-```python
-# Bench's internal architecture (simplified)
-class Bench:
-    def __init__(self, bench_path):
-        self.bench_path = bench_path
-        self.sites_path = os.path.join(bench_path, 'sites')
-        self.apps_path = os.path.join(bench_path, 'apps')
-        self.config = self.load_bench_config()
-    
-    def get_sites(self):
-        """Returns all sites in this bench"""
-        return [d for d in os.listdir(self.sites_path) 
-                if os.path.isdir(os.path.join(self.sites_path, d))]
-    
-    def use_site(self, site_name):
-        """Set active site for operations"""
-        self.active_site = site_name
-        self.site_config = self.load_site_config(site_name)
-```
+A bench holds one copy of each app's code and any number of sites. Every site has its own database, files and `site_config.json`, so the same code can serve several isolated environments:
 
 **The Professional Development Workflow:**
 
@@ -46,7 +26,7 @@ class Bench:
 | **dev.local** | Active development | Separate | Developer mode enabled |
 | **test.local** | Feature testing | Separate | Test data fixtures |
 | **staging.local** | Pre-production | Separate | Production-like config |
-| **prod.local** | Production | Separate | Production settings |
+| **production** | Live system | Separate | A **separate bench/server** with developer mode off (see Chapter 17) |
 
 **Why This Architecture Works:**
 
@@ -54,100 +34,6 @@ class Bench:
 2. **Consistency**: Same codebase runs across all environments
 3. **Safety**: Development doesn't affect testing or production
 4. **Portability**: Easy to move between environments
-
-#### Advanced Installation Strategies
-
-**Production-Grade Setup:**
-```bash
-# 1. Create dedicated system user
-sudo useradd -m -s /bin/bash frappe
-sudo usermod -aG sudo frappe
-
-# 2. Set up proper permissions
-sudo chown -R frappe:frappe /opt/frappe
-chmod 755 /opt/frappe
-
-# 3. Install with production flags
-bench init /opt/frappe/frappe-bench \
-    --frappe-branch version-15 \
-    --python python3.10 \
-    --apps_path /opt/frappe/apps
-```
-
-**Docker-Based Development (for team consistency):**
-```yaml
-# docker-compose.dev.yml
-version: '3.8'
-services:
-  frappe-dev:
-    build:
-      context: .
-      dockerfile: Dockerfile.dev
-    volumes:
-      - ./apps:/home/frappe/apps
-      - ./sites:/home/frappe/sites
-      - ./config:/home/frappe/config
-    environment:
-      - FRAPPE_ENV=development
-      - FRAPPE_LOG_LEVEL=DEBUG
-    ports:
-      - "8000:8000"
-      - "9000:9000"
-```
-
-#### Understanding Bench's Internal Commands
-
-**What Happens When You Run `bench new-app`:**
-
-```python
-# Simplified version of bench's new-app logic
-def new_app(app_name, **kwargs):
-    # 1. Validate app name
-    if not re.match(r'^[a-zA-Z0-9_]+$', app_name):
-        raise ValueError("Invalid app name")
-    
-    # 2. Create app directory structure
-    app_path = create_app_structure(app_name)
-    
-    # 3. Generate standard files
-    create_standard_files(app_path, app_name)
-    
-    # 4. Create Python package structure
-    create_package_structure(app_path, app_name)
-    
-    # 5. Initialize Git repository
-    init_git_repo(app_path)
-    
-    # 6. Add to bench's apps registry
-    register_app_in_bench(app_name)
-    
-    return app_path
-```
-
-**What Happens When You Run `bench new-site`:**
-
-```python
-def new_site(site_name, **kwargs):
-    # 1. Generate unique database name
-    db_name = generate_db_name(site_name)
-    
-    # 2. Create database and user
-    create_database(db_name, site_name)
-    
-    # 3. Install Frappe framework
-    install_frappe_framework(site_name)
-    
-    # 4. Create site configuration
-    create_site_config(site_name, db_name)
-    
-    # 5. Set up default admin user
-    create_admin_user(site_name, kwargs.get('admin_password'))
-    
-    # 6. Initialize site data
-    initialize_site_data(site_name)
-    
-    return site_name
-```
 
 ### 2.2 Bench Commands Deep Dive
 
@@ -174,151 +60,95 @@ bench drop-site <site-name>          # Delete site
 **Development Commands:**
 ```bash
 # These commands manage the development server
-bench start                          # Start all services
-bench restart                        # Restart all services
-bench stop                           # Stop all services
-bench --site <site-name> watch       # Watch for file changes
+bench start                          # Start all development processes (Ctrl+C stops them)
+bench restart                        # Production only: restart supervisor/systemd processes
+bench watch                          # Rebuild assets when files change
 ```
 
-#### Advanced Command Usage
+#### Frequently Used Options
 
-**Performance-Optimized App Development:**
 ```bash
-# Install app with specific branch and options
-bench get-app https://github.com/frappe/erpnext \
-    --branch version-15 \
-    --resolve-dependencies \
-    --verbose
+# Get an app on a specific branch, also fetching the apps it requires
+bench get-app https://github.com/frappe/erpnext --branch version-15 --resolve-deps
 
-# Update with specific strategy
-bench update --patch --no-backup --skip-app-restore
+# Run only the migration step of an update (no pull, no build)
+bench update --patch
 
-# Migrate with performance options
-bench --site dev.local migrate \
-    --skip-failing \
-    --rebuild-website
-```
+# Migrate one site and continue past a failing patch (development only)
+bench --site dev.local migrate --skip-failing
 
-**Production-Grade Site Management:**
-```bash
-# Create site with production settings
-bench new-site prod.local \
-    --admin-password "$(openssl rand -base64 32)" \
-    --db-root-password "$(openssl rand -base64 32)" \
-    --mariadb-root-username frappe \
-    --mariadb-root-password "$(openssl rand -base64 32)"
+# Create a site. --db-root-password is the EXISTING MariaDB root password,
+# not a new one. Omit the password options to be prompted instead.
+bench new-site dev.local \
+    --db-root-password '<mariadb-root-password>' \
+    --admin-password '<choose-a-password>'
 
-# Backup with compression
-bench --site prod.local backup \
-    --compress \
-    --with-files \
+# Compressed backup, including files, to a chosen folder
+bench --site dev.local backup --with-files --compress \
     --backup-path /backups/$(date +%Y%m%d)
 
-# Restore with verification
-bench --site prod.local restore \
-    /backups/20231210_prod_local_20231210_120001.sql \
-    --with-migrate
-```
-
-#### Understanding Command Internals
-
-**How `bench start` Works:**
-```python
-# Simplified version of bench start logic
-def start():
-    # 1. Check system requirements
-    check_system_requirements()
-    
-    # 2. Start Redis services
-    start_redis_services()
-    
-    # 3. Start database service
-    start_database_service()
-    
-    # 4. Start web server
-    start_web_server()
-    
-    # 5. Start background workers
-    start_background_workers()
-    
-    # 6. Start SocketIO server
-    start_socketio_server()
-    
-    # 7. Verify all services are running
-    verify_services_health()
-```
-
-**How `bench migrate` Works:**
-```python
-def migrate(site=None, app=None):
-    # 1. Get list of pending migrations
-    migrations = get_pending_migrations(site, app)
-    
-    # 2. Sort migrations by dependencies
-    sorted_migrations = sort_by_dependencies(migrations)
-    
-    # 3. Execute migrations in order
-    for migration in sorted_migrations:
-        execute_migration(migration, site)
-        
-        # 4. Update migration status
-        update_migration_status(migration, site)
-    
-    # 5. Rebuild assets if needed
-    if assets_need_rebuild():
-        rebuild_assets()
+# Restore a database backup together with its files, then migrate
+bench --site dev.local restore /backups/20240110/database.sql.gz \
+    --with-public-files /backups/20240110/files.tar \
+    --with-private-files /backups/20240110/private-files.tar
+bench --site dev.local migrate
 ```
 
 #### Troubleshooting with Bench Commands
 
-**Debug Mode for Commands:**
 ```bash
-# Enable verbose output
-bench --verbose start
-
-# Enable debug logging
-bench --debug migrate
-
-# Check what commands are available
+# List every available command, or the options of one command
 bench --help
+bench new-site --help
 
-# Get detailed error information
-bench --traceback new-site test.local
-```
+# Verbose output
+bench --verbose start
+bench --site dev.local --verbose migrate
 
-**Performance Analysis:**
-```bash
-# Time command execution
-time bench --site dev.local migrate
-
-# Monitor resource usage during command
-bench --site dev.local start &
+# Scheduler and background-worker status for a site
 bench --site dev.local doctor
+bench --site dev.local show-pending-jobs
+
+# Time a command
+time bench --site dev.local migrate
 ```
 
 #### Custom Bench Commands
 
-**Creating Custom Bench Commands:**
-```python
-# In your app's hooks.py
-def after_app_install(app_name):
-    """Custom command run after app installation"""
-    if app_name == "my_custom_app":
-        # Run custom setup
-        setup_custom_features()
+An app can add its own `bench` commands. Bench imports `<app>.commands` and reads a module-level list named `commands` that contains click commands:
 
-# Create custom bench command
-@frappe.whitelist()
-def custom_bench_command():
-    """Custom bench command accessible via API"""
-    return {
-        "status": "success",
-        "message": "Custom bench command executed"
-    }
+```python
+# my_custom_app/commands/__init__.py
+import click
+
+import frappe
+from frappe.commands import get_site, pass_context
+
+
+@click.command("count-users")
+@pass_context
+def count_users(context):
+    """Print the number of enabled users on the site."""
+    frappe.init(site=get_site(context))
+    frappe.connect()
+    try:
+        print(frappe.db.count("User", {"enabled": 1}))
+    finally:
+        frappe.destroy()
+
+
+commands = [count_users]
 ```
 
-**Extending Bench Functionality:**
 ```bash
+bench --site dev.local count-users
+```
+
+For one-off automation a plain shell script around existing commands is often enough:
+
+
+```bash
+# Create custom bench script
 # Create custom bench script
 cat > custom_bench.sh << 'EOF'
 #!/bin/bash
@@ -350,83 +180,73 @@ chmod +x custom_bench.sh
 
 ```
 frappe-bench/
-├── apps/                    # Installed applications
+├── apps/                    # Source code of every app on this bench
 │   ├── frappe/             # Frappe framework
-│   ├── erpnext/           # ERPNext application
+│   ├── erpnext/            # ERPNext application
 │   └── my_custom_app/      # Your custom apps
-├── sites/                  # Site configurations
-│   ├── site1.local/       # Site-specific files
-│   │   ├── private/       # Private files
-│   │   ├── public/        # Public files
-│   │   └── site_config.json
-│   └── assets/            # Shared assets
-├── config/                # Bench configuration
-│   ├── bench_config.json
-│   ├── nginx.conf
-│   └── supervisor.conf
-├── logs/                  # Application logs
-├── env/                   # Python virtual environment
-└── redis/                 # Redis configuration
+├── sites/
+│   ├── apps.txt            # Apps available on this bench
+│   ├── common_site_config.json   # Settings shared by all sites
+│   ├── assets/             # Built JS/CSS, shared by all sites
+│   └── site1.local/
+│       ├── site_config.json     # Settings for this site only
+│       ├── private/        # Private files and backups
+│       └── public/         # Public files
+├── config/                 # redis_cache.conf, redis_queue.conf; nginx.conf and
+│                           # supervisor.conf appear after `bench setup production`
+├── logs/                   # Application logs
+├── env/                    # Python virtual environment
+└── Procfile                # Processes started by `bench start`
 ```
 
 #### Key Files Explained
 
-**`bench_config.json`**
+**`sites/common_site_config.json`** — bench-wide settings (ports, Redis URLs, worker counts):
 ```json
 {
-    "auto_update": false,
     "background_workers": 1,
-    "dns_multitenant": false,
+    "file_watcher_port": 6787,
     "frappe_user": "frappe",
-    "live_site": "your-site.com",
-    "mail_server": "smtp.gmail.com",
-    "maintenance_mode": 0,
-    "max_file_size": 10485760,
-    "redis_cache": "redis://localhost:13000",
-    "redis_queue": "redis://localhost:13001",
-    "restart_supervisor_on_update": false,
+    "gunicorn_workers": 5,
+    "redis_cache": "redis://127.0.0.1:13000",
+    "redis_queue": "redis://127.0.0.1:11000",
     "serve_default_site": true,
-    "shallow_clone": true,
     "socketio_port": 9000,
-    "update_bench_on_update": true,
-    "webserver_port": 8000,
-    "worker_count": 2
+    "webserver_port": 8000
 }
 ```
 
-**`sites/site1.local/site_config.json`**
+**`sites/site1.local/site_config.json`** — per-site settings. It holds the site's database credentials, so never commit it:
 ```json
 {
-    "db_name": "1bd2e3294da19198",
-    "db_password": "your_password",
+    "db_name": "_1bd2e3294da19198",
+    "db_password": "<generated>",
     "db_type": "mariadb",
-    "enable_scheduler": true,
-    "maintenance_mode": 0,
-    "root_login": "administrator",
-    "root_password": "your_admin_password"
+    "developer_mode": 1
 }
 ```
+
 
 ### 2.4 Git Integration
 
 #### Setting Up Version Control
 
-**Initialize Git in Your App:**
+`bench new-app` already runs `git init` inside the new app folder, so you only need to add a remote:
+
 ```bash
 cd apps/my_custom_app
-git init
 git add .
 git commit -m "Initial commit"
 git remote add origin https://github.com/your-username/my_custom_app.git
-git push -u origin main
+git push -u origin HEAD
 ```
 
 **Best Practices:**
 ```bash
-# Create .gitignore
-echo "env/" >> .gitignore
-echo "sites/" >> .gitignore
-echo "logs/" >> .gitignore
+# .gitignore inside the app
+echo "*.pyc" >> .gitignore
+echo "__pycache__/" >> .gitignore
+echo "node_modules/" >> .gitignore
 
 # Branch strategy
 git checkout -b feature/new-doctype
@@ -491,11 +311,8 @@ bench --site dev.local restore /path/to/backup.sql
 {
     "recommendations": [
         "ms-python.python",
-        "ms-python.flake8",
+        "ms-python.debugpy",
         "ms-python.black-formatter",
-        "bradlc.vscode-tailwindcss",
-        "formulahendry.auto-rename-tag",
-        "ms-vscode.vscode-json",
         "redhat.vscode-yaml"
     ]
 }
@@ -503,39 +320,42 @@ bench --site dev.local restore /path/to/backup.sql
 
 #### Workspace Settings
 
+Open the bench folder (`frappe-bench/`) as the workspace.
+
 **`.vscode/settings.json`:**
 ```json
 {
-    "python.defaultInterpreterPath": "./env/bin/python",
-    "python.linting.enabled": true,
-    "python.linting.flake8Enabled": true,
-    "python.formatting.provider": "black",
-    "editor.formatOnSave": true,
+    "python.defaultInterpreterPath": "${workspaceFolder}/env/bin/python",
+    "[python]": {
+        "editor.defaultFormatter": "ms-python.black-formatter",
+        "editor.formatOnSave": true
+    },
     "files.exclude": {
         "**/__pycache__": true,
-        "**/node_modules": true,
-        "**/env": true
+        "**/node_modules": true
     },
     "search.exclude": {
         "**/env": true,
-        "**/node_modules": true
+        "**/node_modules": true,
+        "sites/assets": true
     }
 }
 ```
 
-**`.vscode/launch.json`:**
+**`.vscode/launch.json`** — runs the web server under the debugger. Comment out the `web:` line in `Procfile` first so `bench start` does not also bind port 8000:
 ```json
 {
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: Bench Console",
-            "type": "python",
+            "name": "Bench Web",
+            "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/env/bin/bench",
-            "args": ["--site", "dev.local", "console"],
-            "console": "integratedTerminal",
-            "cwd": "${workspaceFolder}"
+            "program": "${workspaceFolder}/apps/frappe/frappe/utils/bench_helper.py",
+            "args": ["frappe", "serve", "--port", "8000", "--noreload", "--nothreading"],
+            "python": "${workspaceFolder}/env/bin/python",
+            "cwd": "${workspaceFolder}/sites",
+            "env": {"DEV_SERVER": "1"}
         }
     ]
 }
@@ -547,10 +367,13 @@ bench --site dev.local restore /path/to/backup.sql
 ```python
 # In your custom app code
 import frappe
-import pdb; pdb.set_trace()  # Breakpoint
 
-# Or use frappe logger
 frappe.logger().debug("Debug message")
+
+# breakpoint() needs an interactive terminal. `bench start` does not give the
+# web process one, so run `bench serve` in its own terminal (or use the
+# launch.json above) while debugging.
+breakpoint()
 ```
 
 **JavaScript Debugging:**
@@ -560,76 +383,11 @@ console.log("Debug:", frm.doc);
 debugger; // Browser breakpoint
 ```
 
-## 🛠️ Practical Exercises
-
-### Exercise 2.1: Complete Bench Setup
-
-1. Install Bench on your system
-2. Create a new bench
-3. Install ERPNext
-4. Create a development site
-5. Verify all services are running
-
-### Exercise 2.2: App Development Workflow
-
-1. Create a new custom app
-2. Initialize Git repository
-3. Create a simple DocType
-4. Commit and push changes
-5. Test on multiple sites
-
-### Exercise 2.3: VS Code Configuration
-
-1. Install recommended extensions
-2. Configure workspace settings
-3. Set up debugging configuration
-4. Test Python and JavaScript debugging
-
-## 🚀 Common Issues & Solutions
-
-### Installation Issues
-
-**Problem:** Permission denied during installation
-```bash
-# Solution: Use virtual environment or proper permissions
-sudo pip3 install frappe-bench
-# OR
-python3 -m venv venv
-source venv/bin/activate
-pip install frappe-bench
-```
-
-**Problem:** Redis connection failed
-```bash
-# Solution: Check Redis service
-sudo systemctl status redis
-sudo systemctl start redis
-```
-
-### Development Issues
-
-**Problem:** Site not accessible
-```bash
-# Solution: Check bench status
-bench doctor
-bench restart
-```
-
-**Problem:** Migration failures
-```bash
-# Solution: Check for conflicts
-bench --site dev.local migrate
-# If fails, check logs
-tail -f logs/worker.log
-```
-
----
-
-## 📌 Addendum: Testing the Book's Code with frappe_docker
+### 2.7 Testing the Book's Code with frappe_docker
 
 If you already have ERPNext running via [frappe_docker](https://github.com/frappe/frappe_docker), use the scripts in `environment/` to install and test all three project apps without touching your bench setup.
 
-### Step 1 — Find your container and site name
+#### Step 1 — Find your container and site name
 
 ```bash
 # List running containers — look for the 'backend' service
@@ -640,7 +398,7 @@ docker exec backend bash -c \
     "ls /home/frappe/frappe-bench/sites | grep -v assets | grep -v apps.txt"
 ```
 
-### Step 2 — Install all three apps
+#### Step 2 — Install all three apps
 
 ```bash
 # From the repo root:
@@ -649,7 +407,7 @@ bash environment/install-book-apps.sh frontend backend
 
 This copies the app source, pip-installs it, registers it in bench, runs `install-app`, and migrates.
 
-### Step 3 — Run the test suite
+#### Step 3 — Run the test suite
 
 ```bash
 # All apps:
@@ -659,7 +417,7 @@ bash environment/run-tests.sh frontend backend
 bash environment/run-tests.sh frontend backend asset_management_app
 ```
 
-### Step 4 — Interactive testing via bench console
+#### Step 4 — Interactive testing via bench console
 
 ```bash
 bash environment/console.sh frontend backend
@@ -670,17 +428,9 @@ Inside the console you can test any chapter's code directly:
 ```python
 # Chapter 6 — ORM examples
 frappe.get_all('Asset', filters={'status': 'In Stock'}, fields=['name', 'asset_name'])
-
-# Chapter 5 — Controller
-doc = frappe.get_doc('Asset', 'ASSET-00001')
-doc.calculate_depreciation()
-
-# Chapter 13 — Vendor Portal API (simulate a request)
-from vendor_portal_app.vendor_portal.api.vendor import authenticate
-result = authenticate(vendor_code='V-001', password='test')
 ```
 
-### Sync code changes without reinstalling
+#### Sync code changes without reinstalling
 
 After editing any Python file locally, sync it into the container and restart workers:
 
@@ -689,36 +439,12 @@ After editing any Python file locally, sync it into the container and restart wo
 docker cp projects/asset_management/asset_management_app/. \
     backend:/home/frappe/frappe-bench/apps/asset_management_app/
 
-# Restart workers to pick up changes
-docker exec backend bash -c \
-    "cd /home/frappe/frappe-bench && bench restart"
+# Restart the container to pick up changes (there is no supervisor inside
+# frappe_docker containers, so `bench restart` does not apply)
+docker restart backend
 ```
 
----
-
-## 📖 Further Reading
-
-- [Bench Documentation](https://frappeframework.com/docs/user/en/bench)
-- [Development Setup Guide](https://frappeframework.com/docs/user/en/development/setup)
-- [VS Code for Frappe Development](https://frappeframework.com/docs/user/en/development/vscode-setup)
-
-## 🎯 Chapter Summary
-
-A professional development environment is crucial for productive ERPNext development. Key takeaways:
-
-- **Bench** is the command-line tool for managing Frappe applications
-- **Multiple sites** allow proper development workflow
-- **Git integration** ensures version control and collaboration
-- **VS Code setup** provides optimal development experience
-- **Understanding directory structure** helps in troubleshooting
-
----
-
-**Next Chapter**: Understanding the anatomy of a Frappe application.
-
----
-
-## 📌 Addendum: First 10 Commands Every Frappe Developer Should Know
+### 2.8 First 10 Commands Every Frappe Developer Should Know
 
 ```bash
 # 1. Start the development server (foreground, all services)
@@ -730,9 +456,10 @@ bench serve --port 8000
 
 # bench start  vs  bench serve
 # ─────────────────────────────
-# bench start   → starts gunicorn + Redis workers + scheduler + socket.io
+# bench start   → runs everything in the Procfile: web server, Redis,
+#                 workers, scheduler, socket.io and the asset watcher
 #                 Use for full local development (background jobs, real-time)
-# bench serve   → starts gunicorn only
+# bench serve   → runs only the development web server
 #                 Use for quick API testing or when workers are not needed
 
 # 3. Open an interactive Python console with full Frappe context loaded
@@ -750,7 +477,7 @@ bench --site dev.local clear-cache
 # 6. Clear website cache only (useful after template changes)
 bench --site dev.local clear-website-cache
 
-# 7. Restart all background workers and the web server
+# 7. Production only: restart the supervisor/systemd-managed processes
 bench restart
 
 # 8. Rebuild JS/CSS assets (required after editing public/ files)
@@ -763,20 +490,16 @@ bench --site dev.local run-tests --app my_custom_app
 bench --site dev.local execute my_custom_app.utils.fix_data
 ```
 
-### Key Concepts
+#### Key Concepts
 
 - `bench start` is your daily driver — it wires up all services via `Procfile`.
 - `bench serve` is a lightweight alternative when you only need HTTP (no background jobs).
 - Always run `bench migrate` after pulling upstream changes that include schema updates.
 - `bench clear-cache` is the first thing to try when you see stale data or unexpected UI behaviour.
-- `bench restart` is needed after changing `hooks.py` or Python files that are cached by gunicorn workers.
+- `bench restart` applies to production (supervisor/systemd). In development `bench start` reloads the web process when Python files change; restart it yourself after editing `hooks.py` if a change is not picked up.
 
 
----
-
-## Addendum: Source Article Insights
-
-### Frappe Installation: Step-by-Step
+### 2.9 Frappe Installation: Step-by-Step
 
 The complete installation sequence for Ubuntu/Debian:
 
@@ -787,16 +510,15 @@ sudo apt-get update -y && sudo apt-get upgrade -y
 # 2. Install Git
 sudo apt-get install git
 
-# 3. Install Python
-sudo apt-get install python3-dev python3.10-dev python3-setuptools python3-pip python3-distutils
-sudo apt-get install python3.10-venv
+# 3. Install Python (v15 needs Python 3.10 or newer)
+sudo apt-get install python3-dev python3-venv python3-pip python3-setuptools
 sudo apt-get install software-properties-common
 
 # 4. Install MariaDB
 sudo apt install mariadb-server mariadb-client
 sudo mysql_secure_installation
 # Prompts: unix_socket=Y, change root password=Y, remove anonymous=Y,
-#          disallow remote root=N, remove test db=Y, reload privileges=Y
+#          disallow remote root=Y, remove test db=Y, reload privileges=Y
 
 # 5. Configure MariaDB for utf8mb4
 sudo nano /etc/mysql/my.cnf
@@ -816,15 +538,17 @@ sudo apt-get install redis-server
 sudo apt-get install xvfb libfontconfig wkhtmltopdf
 sudo apt-get install libmysqlclient-dev
 
-# 8. Install Node.js via nvm
-curl https://raw.githubusercontent.com/creationix/nvm/master/install.sh | bash
-source ~/.profile
+# 8. Install Node.js 18 via nvm, then yarn
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+source ~/.nvm/nvm.sh
 nvm install 18
-sudo apt-get install npm
-sudo npm install -g yarn
+npm install -g yarn
 
-# 9. Install Frappe Bench
-sudo pip3 install frappe-bench
+# 9. Install Frappe Bench (pipx keeps it out of the system Python,
+#    which newer Ubuntu/Debian releases protect against `sudo pip`)
+sudo apt-get install pipx
+pipx ensurepath
+pipx install frappe-bench
 
 # 10. Initialize bench
 bench init --frappe-branch version-15 frappe-bench
@@ -844,9 +568,7 @@ bench --site mysite.local add-to-hosts
 bench start
 ```
 
----
-
-### Bench Command Reference
+### 2.10 Bench Command Reference
 
 Bench is Frappe's CLI tool — a wrapper around multiple services that power the ecosystem. It runs exclusively on Unix-like systems (Linux, macOS) due to process forking, symbolic links, and shell environment requirements.
 
@@ -926,7 +648,7 @@ bench update --app erpnext  # Update specific app
 **Configuration:**
 ```bash
 bench set-config db_host localhost
-bench set-config redis_cache localhost:13000
+bench set-config redis_cache redis://localhost:13000
 bench set-config --global developer_mode true
 bench show-config --format json
 ```
@@ -946,29 +668,27 @@ tail -f logs/frappe.log        # Watch logs
 bench mariadb                  # Direct DB access
 ```
 
----
-
-### What Happens When `bench start`
+### 2.11 What Happens When You Run `bench start`
 
 `bench start` uses **Honcho** (a Python process manager inspired by Heroku's Foreman) to read the `Procfile` and start all services simultaneously.
 
-**The Procfile defines these processes:**
+**The Procfile defines these processes** (exact lines vary slightly between bench versions):
 
 ```
-web:       bench serve --port 8000
-redis_cache:  redis-server config/redis_cache.conf
-redis_queue:  redis-server config/redis_queue.conf
-socketio:  node apps/frappe/socketio.js
-schedule:  bench schedule
-worker:    bench worker
-watch:     bench watch
+redis_cache: redis-server config/redis_cache.conf
+redis_queue: redis-server config/redis_queue.conf
+web:         bench serve --port 8000
+socketio:    node apps/frappe/socketio.js
+watch:       bench watch
+schedule:    bench schedule
+worker:      bench worker
 ```
 
 **What each process does:**
 
 | Process | Purpose | Notes |
 |---------|---------|-------|
-| `web` | HTTP server (Werkzeug in dev, Gunicorn in prod) | Port 8000 |
+| `web` | HTTP server — `bench serve` runs the Werkzeug development server | Port 8000 |
 | `redis_cache` | Sessions, page cache, API response cache | Port 13000 |
 | `redis_queue` | Background job queues, inter-process comms | Port 11000 |
 | `socketio` | WebSocket real-time updates (Node.js) | Notifications, progress |
@@ -983,7 +703,7 @@ Bench connects to it; it doesn't manage it.
 Each site gets its own database.
 ```
 
-**How SocketIO works (Python can't handle WebSockets directly):**
+**How SocketIO works (real-time is served by a separate Node.js process):**
 ```
 Client ←→ SocketIO Server (Node.js) ←→ Redis Queue ←→ Python Web Server
 ```
@@ -1005,12 +725,80 @@ frappe.enqueue("myapp.tasks.send_report", queue="long")
 - Dev: Werkzeug (single-threaded, auto-reload, debugger)
 - Prod: Gunicorn (multi-process, no debugger)
 
-```json
-// common_site_config.json for production
-{
-  "gunicorn_workers": 17,
-  "webserver_port": 8000
-}
+`bench setup production` writes the supervisor and nginx configuration for this. The number of Gunicorn workers comes from `gunicorn_workers` in `common_site_config.json`, which bench initialises to (2 × CPU cores) + 1.
+
+## 🛠️ Practical Exercises
+
+### Exercise 2.1: Complete Bench Setup
+
+**Starting state:** a fresh Ubuntu 22.04 machine (or WSL) with nothing installed.
+
+Follow section 2.9, then get ERPNext and install it on a new site.
+
+**Done when:** `bench --site dev.local list-apps` prints `frappe` and `erpnext`, `bench start` runs without errors, and you can log in at `http://dev.local:8000` as Administrator.
+
+### Exercise 2.2: App Development Workflow
+
+**Starting state:** the bench from Exercise 2.1 with developer mode enabled and two sites (`dev.local`, `test.local`).
+
+Create an app with `bench new-app`, install it on `dev.local`, add one DocType through the Desk UI, commit, then install the app on `test.local`.
+
+**Done when:** `git log` in the app shows a commit containing the DocType's `.json` file, and after `bench --site test.local install-app <app>` the DocType's list view opens on `test.local` too.
+
+### Exercise 2.3: VS Code Configuration
+
+**Starting state:** the bench folder opened in VS Code with the settings from section 2.6.
+
+Start the "Bench Web" launch configuration and set a breakpoint in a controller's `validate` method.
+
+**Done when:** saving a document in the browser stops at your breakpoint and you can inspect `self` in the debugger; a `debugger;` statement in a client script stops in the browser dev tools.
+
+## 🚀 Common Issues & Solutions
+
+**Problem:** `pip install frappe-bench` fails with "externally-managed-environment"
+```bash
+# Solution: install bench with pipx instead of the system pip
+pipx install frappe-bench
 ```
 
-Configure production with: `bench setup production`
+**Problem:** Redis connection refused when running bench commands
+```bash
+# Solution: bench's own Redis instances are started by `bench start`.
+# Keep it running in another terminal, then retry.
+bench start
+```
+
+**Problem:** Stale data or assets in the browser
+```bash
+bench --site dev.local clear-cache
+bench build --app my_custom_app
+```
+
+**Problem:** Migration failures
+```bash
+# Read the traceback printed by migrate; it names the failing patch or DocType
+bench --site dev.local migrate
+# Background-job errors are in the worker log
+tail -n 100 logs/worker.error.log
+```
+
+## 📖 Further Reading
+
+- [Bench Documentation](https://frappeframework.com/docs/user/en/bench)
+- [Development Setup Guide](https://frappeframework.com/docs/user/en/development/setup)
+- [VS Code for Frappe Development](https://frappeframework.com/docs/user/en/development/vscode-setup)
+
+## 🎯 Chapter Summary
+
+A professional development environment is crucial for productive ERPNext development. Key takeaways:
+
+- **Bench** is the command-line tool for managing Frappe applications
+- **Multiple sites** allow proper development workflow
+- **Git integration** ensures version control and collaboration
+- **VS Code setup** provides optimal development experience
+- **Understanding directory structure** helps in troubleshooting
+
+---
+
+**Next Chapter**: Understanding the anatomy of a Frappe application.
+

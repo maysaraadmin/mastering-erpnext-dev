@@ -1,21 +1,29 @@
-# Property Setters Example for Chapter 4
 [
     {
-        "doctype": "Asset",
+        "doctype": "Property Setter",
+        "doctype_or_field": "DocField",
+        "doc_type": "Tracked Asset",
+        "field_name": "asset_name",
         "property": "label",
-        "value": "Asset ID",
-        "property_type": "Data"
+        "property_type": "Data",
+        "value": "Asset ID"
     },
     {
-        "doctype": "Asset",
+        "doctype": "Property Setter",
+        "doctype_or_field": "DocField",
+        "doc_type": "Tracked Asset",
+        "field_name": "location",
+        "property": "reqd",
+        "property_type": "Check",
+        "value": "1"
+    },
+    {
+        "doctype": "Property Setter",
+        "doctype_or_field": "DocField",
+        "doc_type": "Tracked Asset",
+        "field_name": "purchase_amount",
         "property": "description",
-        "value": "Asset Description",
-        "property_type": "Text"
-    },
-    {
-        "doctype": "Asset",
-        "property": "purchase_value",
-        "value": "Purchase Value",
-        "property_type": "Currency"
+        "property_type": "Text",
+        "value": "Purchase value excluding tax"
     }
 ]

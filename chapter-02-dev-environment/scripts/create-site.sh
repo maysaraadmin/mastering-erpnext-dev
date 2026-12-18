@@ -42,12 +42,11 @@ show_usage() {
     echo "  -d, --db-password <password>    Database root password (default: root)"
     echo "  -a, --admin-password <password> Admin password (default: admin)"
     echo "  -e, --erpnext                  Install ERPNext (default)"
-    echo "  -c, --custom <app-name>        Install custom app"
-    echo "  -m, --mysql                    Use MySQL instead of MariaDB"
+    echo "  --no-erpnext                   Create a Frappe-only site"
+    echo "  -c, --custom <app-name>        Install custom app(s), comma separated;"
+    echo "                                 each must already be in apps/ or in ../<app-name>"
     echo "  -p, --postgres                 Use PostgreSQL instead of MariaDB"
-    echo "  -s, --ssl                      Enable SSL"
     echo "  --dev-mode                     Enable developer mode"
-    echo "  --demo-data                    Install demo data"
     echo "  --help                         Show this help message"
     echo
     echo "Examples:"
@@ -64,9 +63,7 @@ parse_args() {
     INSTALL_ERPNEXT=true
     CUSTOM_APPS=""
     DB_TYPE="mariadb"
-    ENABLE_SSL=false
     DEV_MODE=false
-    DEMO_DATA=false
     
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -86,24 +83,16 @@ parse_args() {
                 CUSTOM_APPS="$2"
                 shift 2
                 ;;
-            -m|--mysql)
-                DB_TYPE="mysql"
+            --no-erpnext)
+                INSTALL_ERPNEXT=false
                 shift
                 ;;
             -p|--postgres)
                 DB_TYPE="postgres"
                 shift
                 ;;
-            -s|--ssl)
-                ENABLE_SSL=true
-                shift
-                ;;
             --dev-mode)
                 DEV_MODE=true
-                shift
-                ;;
-            --demo-data)
-                DEMO_DATA=true
                 shift
                 ;;
             --help)
@@ -143,12 +132,13 @@ parse_args() {
 
 # Check if bench exists
 check_bench() {
-    if [ ! -f "bench" ]; then
+    # A bench root has sites/apps.txt and an apps/ folder (there is no file named "bench")
+    if [ ! -f "sites/apps.txt" ] || [ ! -d "apps" ]; then
         log_error "Not in a bench directory. Run this script from your bench root."
         exit 1
     fi
     
-    if [ ! -f "apps/frappe/__init__.py" ]; then
+    if [ ! -d "apps/frappe/frappe" ]; then
         log_error "Frappe app not found. Make sure you're in a valid bench."
         exit 1
     fi
@@ -162,7 +152,7 @@ check_site_exists() {
         echo
         if [[ $REPLY =~ ^[Yy]$ ]]; then
             log_info "Removing existing site..."
-            bench drop-site "$SITE_NAME" --force
+            bench drop-site "$SITE_NAME" --force --db-root-password "$DB_PASSWORD"
         else
             log_info "Exiting..."
             exit 0
@@ -175,8 +165,9 @@ check_database() {
     log_info "Checking database connection..."
     
     case "$DB_TYPE" in
-        "mariadb"|"mysql")
-            if ! mysql -u root -p"$DB_PASSWORD" -e "SELECT 1;" &>/dev/null; then
+        "mariadb")
+            # MYSQL_PWD keeps the password out of the process list
+            if ! MYSQL_PWD="$DB_PASSWORD" mysql -u root -e "SELECT 1;" &>/dev/null; then
                 log_error "Cannot connect to MySQL/MariaDB with root user"
                 exit 1
             fi
@@ -227,22 +218,17 @@ install_apps() {
 create_site() {
     log_info "Creating site: $SITE_NAME"
     
-    # Build new-site command
-    CMD="bench new-site $SITE_NAME"
-    CMD="$CMD --mariadb-root-password $DB_PASSWORD"
-    CMD="$CMD --admin-password $ADMIN_PASSWORD"
+    # Build the command as an array so passwords with spaces or shell
+    # metacharacters are passed through unchanged (never use eval for this)
+    CMD=(bench new-site "$SITE_NAME"
+        --db-root-password "$DB_PASSWORD"
+        --admin-password "$ADMIN_PASSWORD")
     
     if [ "$DB_TYPE" = "postgres" ]; then
-        CMD="$CMD --db-type postgres"
+        CMD+=(--db-type postgres)
     fi
     
-    if [ "$ENABLE_SSL" = true ]; then
-        CMD="$CMD --ssl-certificate /etc/ssl/certs/localhost.crt"
-        CMD="$CMD --ssl-key /etc/ssl/private/localhost.key"
-    fi
-    
-    # Execute command
-    eval "$CMD"
+    "${CMD[@]}"
     
     log_success "Site created successfully"
 }
@@ -276,15 +262,8 @@ configure_site() {
         log_info "Developer mode enabled"
     fi
     
-    # Install demo data if requested
-    if [ "$DEMO_DATA" = true ]; then
-        log_info "Installing demo data (this may take a while)..."
-        bench --site "$SITE_NAME" install-demo
-        log_success "Demo data installed"
-    fi
-    
     # Set as default site if it's the first site
-    SITE_COUNT=$(bench get-sites | wc -l)
+    SITE_COUNT=$(ls -d sites/*/site_config.json | wc -l)
     if [ "$SITE_COUNT" -eq 1 ]; then
         bench use "$SITE_NAME"
         log_info "Set as default site"
@@ -305,10 +284,8 @@ create_site_scripts() {
 cd "\$(dirname "\$0")"
 
 bench use "$SITE_NAME"
+echo "Starting bench; $SITE_NAME is served at http://localhost:8000"
 bench start
-
-echo "Bench is running at http://$SITE_NAME:8000"
-echo "Login with: Administrator / $ADMIN_PASSWORD"
 EOF
     
     chmod +x "start-$SITE_NAME.sh"
@@ -351,9 +328,9 @@ show_site_info() {
     log_success "Site '$SITE_NAME' created successfully!"
     echo
     echo "Site Information:"
-    echo "  URL:           http://$SITE_NAME:8000"
+    echo "  URL:           http://$SITE_NAME:8000 (needs a hosts entry for $SITE_NAME),"
+    echo "                 or http://localhost:8000 after 'bench use $SITE_NAME'"
     echo "  Admin User:    Administrator"
-    echo "  Admin Password: $ADMIN_PASSWORD"
     echo "  Database:      $DB_TYPE"
     echo "  Developer Mode: $DEV_MODE"
     echo

@@ -24,205 +24,96 @@ Frappe's app architecture is built around the principle of **loose coupling, hig
 3. **Provide user interfaces** through templates and assets
 4. **Integrate with other apps** through well-defined interfaces
 
-**Why This Architecture Works for Business Applications:**
+**How Frappe finds apps and their hooks:**
+
+- `sites/apps.txt` lists the apps that are available on the bench (one per line).
+- Which of those apps are *installed on a site* is stored in that site's database. `frappe.get_installed_apps()` returns the list and `bench --site dev.local list-apps` prints it.
+- Each app has one `hooks.py`. `frappe.get_hooks("doc_events")` merges the values of that hook from every installed app, in installation order, and caches the result. `bench --site dev.local clear-cache` (or restarting the bench) makes Frappe read edited hooks again.
 
 ```python
-# App loading sequence (simplified)
-class AppLoader:
-    def __init__(self):
-        self.loaded_apps = {}
-        self.hooks_registry = {}
-        self.routes_registry = {}
-    
-    def load_app(self, app_name):
-        # 1. Load app metadata
-        app_meta = self.load_app_metadata(app_name)
-        
-        # 2. Register hooks
-        self.register_hooks(app_meta)
-        
-        # 3. Load modules
-        self.load_modules(app_meta)
-        
-        # 4. Register routes
-        self.register_routes(app_meta)
-        
-        # 5. Initialize app
-        self.initialize_app(app_meta)
-        
-        self.loaded_apps[app_name] = app_meta
-    
-    def register_hooks(self, app_meta):
-        """Register all hooks from the app"""
-        hooks_file = os.path.join(app_meta.app_path, 'hooks.py')
-        if os.path.exists(hooks_file):
-            exec(open(hooks_file).read())
-            # Hooks are now available in global hooks_registry
+# In `bench --site dev.local console`
+frappe.get_installed_apps()                       # ['frappe', 'erpnext', 'my_custom_app']
+frappe.get_hooks("app_include_js")                # merged from all installed apps
+frappe.get_hooks("doc_events", app_name="erpnext")  # one app only
 ```
 
-**The App Registry System:**
 
-```python
-# How Frappe manages multiple apps
-class AppRegistry:
-    def __init__(self):
-        self.apps = {}
-        self.active_apps = set()
-        self.module_map = {}
-    
-    def get_app(self, app_name):
-        """Get app metadata by name"""
-        if app_name not in self.apps:
-            self.apps[app_name] = self.load_app(app_name)
-        return self.apps[app_name]
-    
-    def get_module_app(self, module_name):
-        """Find which app owns a module"""
-        return self.module_map.get(module_name)
-    
-    def get_apps_for_module(self, module_name):
-        """Get all apps that contain a module"""
-        return [app for app in self.active_apps 
-                if module_name in app.modules]
-```
+#### Multi-App Layout
 
-#### Advanced App Structure Patterns
-
-**Multi-App Architecture:**
 ```
 frappe-bench/
 ├── apps/
-│   ├── frappe/                    # Core framework
-│   │   ├── frappe/
-│   │   │   ├── model/          # ORM, Document classes
-│   │   │   ├── utils/          # Utilities
-│   │   │   └── www/           # Web framework
-│   │   └── public/           # Frontend assets
-│   ├── erpnext/                  # Business application
-│   │   ├── erpnext/
-│   │   │   ├── selling/       # Sales module
-│   │   │   ├── stock/         # Inventory module
-│   │   │   └── hr/           # HR module
-│   │   └── public/
-│   └── my_custom_app/           # Your custom app
-│       ├── my_custom_app/
-│       │   ├── core/           # Core functionality
-│       │   ├── integrations/   # Third-party integrations
-│       │   └── reports/        # Custom reports
+│   ├── frappe/                    # Core framework (git repository)
+│   │   └── frappe/                # Python package
+│   │       ├── model/             # ORM, Document classes
+│   │       ├── utils/             # Utilities
+│   │       ├── public/            # Frontend assets
+│   │       └── www/               # Website pages
+│   ├── erpnext/                   # Business application
+│   │   └── erpnext/
+│   │       ├── selling/           # Sales module
+│   │       ├── stock/             # Inventory module
+│   │       ├── accounts/          # Accounting module
+│   │       └── public/
+│   └── my_custom_app/             # Your custom app
+│       └── my_custom_app/
 ```
 
-**Plugin Architecture:**
-```python
-# Apps can extend each other through hooks
-class PluginArchitecture:
-    def __init__(self):
-        self.plugins = {}
-        self.extensions = {}
-    
-    def register_plugin(self, plugin_name, plugin_class):
-        """Register a plugin class"""
-        self.plugins[plugin_name] = plugin_class
-        
-        # Plugin can extend existing functionality
-        if hasattr(plugin_class, 'extend_doctype'):
-            for doctype in plugin_class.extend_doctype:
-                self.extend_doctype(doctype, plugin_class)
-        
-        if hasattr(plugin_class, 'override_controller'):
-            for controller in plugin_class.override_controller:
-                self.override_controller(controller, plugin_class)
-```
+HR and Payroll are not part of ERPNext in v14/v15; they live in the separate `hrms` app.
 
-#### Performance Considerations
-
-**Lazy Loading Strategy:**
-```python
-# Frappe loads apps and modules on-demand
-class LazyAppLoader:
-    def __init__(self):
-        self._loaded_modules = {}
-        self._module_cache = {}
-    
-    def get_module(self, module_name):
-        """Load module only when needed"""
-        if module_name not in self._loaded_modules:
-            self._loaded_modules[module_name] = importlib.import_module(module_name)
-        return self._loaded_modules[module_name]
-    
-    def get_doctype_class(self, doctype):
-        """Get doctype class with caching"""
-        cache_key = f"doctype_class_{doctype}"
-        if cache_key not in self._module_cache:
-            app_name = self.get_app_for_doctype(doctype)
-            module = self.get_module(f"{app_name}.{app_name}")
-            self._module_cache[cache_key] = getattr(module, doctype)
-        return self._module_cache[cache_key]
-```
+#### Standard App Layout
 
 ```
 apps/
-└── my_custom_app/
-    ├── my_custom_app/           # Main app package
-    │   ├── __init__.py
-    │   ├── hooks.py            # App hooks and configuration
-    │   ├── modules.txt         # Module definitions
-    │   ├── patches.txt         # Database patches
-    │   ├── permissions.json    # Default permissions
-    │   ├── pyproject.toml      # Package setup (v15+; use setup.py for v14)
-    │   ├── api.py              # Custom API endpoints
-    │   ├── utils.py            # Utility functions
-    │   ├── overrides.py        # Framework overrides
-    │   ├── uninstall.py        # Cleanup on uninstall
-    │   ├── my_custom_app/      # Main module
-    │   │   ├── __init__.py
-    │   │   ├── doctype/        # DocType definitions
-    │   │   ├── page/           # Custom pages
-    │   │   ├── report/         # Custom reports
-    │   │   ├── dashboard_chart/ # Dashboard charts
-    │   │   ├── data_migration/ # Data migration scripts
-    │   │   ├── templates/      # Jinja templates
-    │   │   └── web_template/   # Web templates
-    │   ├── config/             # Configuration files
-    │   │   └── desktop.json    # Desktop icons
-    │   ├── public/             # Static assets
-    │   │   ├── js/             # JavaScript files
-    │   │   ├── css/            # CSS files
-    │   │   ├── images/         # Images
-    │   │   └── less/           # LESS stylesheets
-    │   └── templates/          # Email/Jinja templates
-    │       ├── emails/         # Email templates
-    │       └── includes/       # Reusable templates
-    ├── requirements.txt        # Python dependencies
-    ├── package.json           # Node.js dependencies
-    ├── yarn.lock              # Yarn lock file
-    └── build.json             # Build configuration
+└── my_custom_app/               # Git repository root
+    ├── pyproject.toml           # Package metadata (v15; v14 apps use setup.py)
+    ├── README.md
+    ├── license.txt
+    └── my_custom_app/           # Python package
+        ├── __init__.py          # __version__
+        ├── hooks.py             # App metadata and hooks
+        ├── modules.txt          # Module names, one per line
+        ├── patches.txt          # Patches to run on migrate
+        ├── api.py               # Your whitelisted API methods (optional)
+        ├── my_custom_app/       # Default module (same name as the app)
+        │   ├── __init__.py
+        │   ├── doctype/         # DocType definitions
+        │   ├── page/            # Desk pages
+        │   ├── report/          # Reports
+        │   └── workspace/       # Workspaces
+        ├── fixtures/            # Exported fixture JSON files
+        ├── patches/             # Patch modules
+        ├── public/              # Static assets
+        │   ├── js/
+        │   ├── css/
+        │   └── images/
+        ├── templates/           # Jinja templates
+        │   ├── emails/
+        │   └── includes/
+        └── www/                 # Website pages
 ```
+
+Only add `package.json` when the app has its own Node dependencies.
+
 
 #### Key Files Explained
 
-**`__init__.py` (Root)**
+**`__init__.py` (package root)** holds only the version:
 ```python
-# App metadata
 __version__ = "1.0.0"
-__author__ = "Your Name"
-__license__ = "MIT"
-__description__ = "Custom ERPNext Application"
+```
 
-# App configuration
+**`hooks.py`** starts with the app metadata that `bench new-app` asked for:
+```python
 app_name = "my_custom_app"
 app_title = "My Custom App"
 app_publisher = "Your Company"
 app_description = "A custom application for ERPNext"
-app_icon = "octicon octicon-file-code"
-app_color = "grey"
-app_version = "1.0.0"
-app_homepage = "https://github.com/your-username/my_custom_app"
+app_email = "you@example.com"
+app_license = "MIT"
 
-# Included apps
-includes_in_desktop = True
-
-# Required apps (dependencies)
-required_apps = ["frappe"]
+# Apps that must be installed before this one
+required_apps = ["erpnext"]
 ```
 
 ### 3.2 Mastering hooks.py: The Central Integration Point
@@ -238,91 +129,46 @@ Hooks are the **primary mechanism** for integrating your custom app with the Fra
 
 #### Understanding Hook Execution Order
 
-**Hook Priority System:**
-```python
-# Frappe processes hooks in a specific order
-class HookExecutionOrder:
-    # 1. Early hooks (before any processing)
-    BEFORE_REQUEST = 1
-    BEFORE_DB_COMMIT = 2
-    
-    # 2. Document hooks (during document processing)
-    BEFORE_INSERT = 10
-    VALIDATE = 20
-    BEFORE_SAVE = 30
-    ON_UPDATE = 40
-    ON_SUBMIT = 50
-    ON_CANCEL = 60
-    
-    # 3. Late hooks (after processing)
-    AFTER_UPDATE = 70
-    AFTER_SUBMIT = 80
-    AFTER_CANCEL = 90
-    AFTER_DB_COMMIT = 100
-```
+For a document event such as `validate`:
 
-**Hook Performance Considerations:**
-```python
-# Different hooks have different performance characteristics
-performance_analysis = {
-    "doc_events": {
-        "frequency": "High - every document operation",
-        "impact": "Medium - single document",
-        "optimization": "Keep logic minimal, use caching"
-    },
-    "scheduler_events": {
-        "frequency": "Low - scheduled intervals",
-        "impact": "High - can affect all data",
-        "optimization": "Batch operations, error handling"
-    },
-    "ui_hooks": {
-        "frequency": "High - every page load",
-        "impact": "Low - client-side only",
-        "optimization": "Minimize JavaScript, use CSS"
-    }
-}
-```
+1. The controller's own method (`SalesOrder.validate`) runs first.
+2. Then every `doc_events` handler registered for that DocType and event runs, app by app in installation order. Handlers registered under `"*"` apply to every DocType.
+
+The event names are the controller method names from Chapter 5 (`before_insert`, `validate`, `before_save`, `on_update`, `before_submit`, `on_submit`, `before_cancel`, `on_cancel`, `on_trash`, ...). There is no `after_save`, `after_submit` or `after_cancel` server-side event; use `on_update`, `on_submit` and `on_cancel`.
+
+**Cost of each hook type:**
+
+| Hook | Runs | Keep in mind |
+|------|------|--------------|
+| `doc_events` | On every save/submit of that DocType | Keep handlers small; they run inside the user's request |
+| `scheduler_events` | In a background worker at the given interval | Can touch a lot of data; batch the work and handle errors |
+| `app_include_js` / `app_include_css` | Loaded on every Desk page | Keep the bundle small; prefer `doctype_js` for form-specific code |
+
 
 #### Advanced Hook Patterns
 
-**1. Document Event Hooks with Performance Optimization**
+**1. Document Event Hooks**
 
 ```python
-# In hooks.py - Optimized document event handling
+# In hooks.py
 doc_events = {
     "Sales Order": {
         "validate": "my_app.sales_order.validate_sales_order",
         "before_save": "my_app.sales_order.calculate_totals",
         "on_update": "my_app.sales_order.update_customer_tier",
         "on_submit": "my_app.sales_order.create_deliveries",
-        "on_cancel": "my_app.sales_order.cancel_deliveries",
-        "after_submit": "my_app.sales_order.send_notifications"
+        "on_cancel": "my_app.sales_order.cancel_deliveries"
     }
 }
 
-# Optimized validation with caching
-def validate_sales_order(doc, method):
-    """Optimized sales order validation"""
-    # Cache expensive calculations
-    cache_key = f"so_validation_{doc.name}"
-    
-    if hasattr(frappe.local, cache_key):
-        cached_result = getattr(frappe.local, cache_key)
-        if cached_result.get('valid') is not None:
-            return cached_result['result']
-    
-    # Perform validation
-    result = perform_validation(doc)
-    
-    # Cache result for 5 minutes
-    setattr(frappe.local, cache_key, {'valid': True, 'result': result})
-    
-    return result
+# In my_app/sales_order.py - handlers receive the document and the event name
+import frappe
+from frappe import _
 
-def perform_validation(doc):
-    """Actual validation logic"""
-    # Expensive validation logic here
-    pass
+
+def validate_sales_order(doc, method=None):
+    if not doc.items:
+        frappe.throw(_("Add at least one item"))
 ```
 
 **2. Scheduler Hooks for Background Processing**
@@ -342,198 +188,54 @@ scheduler_events = {
     "cron": {
         "0 2 * * *": ["my_app.tasks.nightly_backup"],
         "0 */6 * * *": ["my_app.tasks.sync_external_data"],
-        "30 9 * * 1": ["my_app.tasks.monthly_reporting"]
+        "30 9 * * 1": ["my_app.tasks.weekly_reporting"]  # Mondays 09:30
     }
 }
 
-# Robust background job implementation
+# In my_app/reports.py - scheduled job with a lock and error logging
+import frappe
+
+LOCK_KEY = "daily_report_running"
+
+
 def generate_daily_sales_report():
-    """Generate daily sales report with error handling"""
+    cache = frappe.cache()
+    if cache.get_value(LOCK_KEY):
+        frappe.logger().info("Daily report already running, skipping")
+        return
+
+    # The lock expires by itself after 5 minutes if the worker dies
+    cache.set_value(LOCK_KEY, True, expires_in_sec=300)
     try:
-        # Check if already running
-        if frappe.cache().get("daily_report_running"):
-            frappe.logger.info("Daily report already running, skipping")
-            return
-        
-        frappe.cache().set("daily_report_running", True, expires_in_sec=300)
-        
-        # Generate report
-        report_data = collect_sales_data()
-        report_file = create_report_file(report_data)
-        
-        # Send notifications
-        send_report_notifications(report_file)
-        
-        # Log completion
-        frappe.logger.info(f"Daily report generated: {report_file}")
-        
-    except Exception as e:
-        frappe.log_error(f"Daily report generation failed: {str(e)}")
-        # Send error notification
-        send_error_notification(str(e))
+        report_file = create_report_file(collect_sales_data())  # your own functions
+        frappe.logger().info(f"Daily report generated: {report_file}")
+    except Exception:
+        # Stores the traceback in the Error Log DocType
+        frappe.log_error(title="Daily report generation failed")
     finally:
-        frappe.cache().delete("daily_report_running")
+        cache.delete_value(LOCK_KEY)
 ```
 
 **3. UI Hooks for Client-Side Integration**
 
 ```python
-# In hooks.py - Client-side asset management
+# In hooks.py - assets loaded on every Desk page
 app_include_js = "/assets/my_app/js/app.js"
 app_include_css = "/assets/my_app/css/app.css"
 
-# Conditional asset loading
-def get_app_include_js():
-    """Load JavaScript based on context"""
-    if frappe.session.user:
-        return "/assets/my_app/js/user_specific.js"
-    return "/assets/my_app/js/public.js"
-
-# Dynamic form customization
-custom_script = {
-    "Sales Order": "my_app.public.js.sales_order_enhancements",
-    "Customer": "my_app.public.js.customer_validation",
-    "Item": "my_app.public.js.item_pricing_calculator"
+# Extra form script for an existing DocType (path relative to the app package)
+doctype_js = {
+    "Sales Order": "public/js/sales_order.js",
+    "Customer": "public/js/customer.js",
 }
 ```
 
-#### Hook Performance Optimization
+#### Conditional Logic in Hooks
 
-**1. Hook Debouncing:**
 ```python
-# Prevent hook execution spam
-import time
-from functools import wraps
-
-def debounce_hook(timeout=300):
-    """Decorator to debounce hook execution"""
-    def decorator(func):
-        last_called = {}
-        
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            key = f"{func.__name__}_{hash(str(args))}"
-            now = time.time()
-            
-            if key in last_called and (now - last_called[key]) < timeout:
-                return  # Skip execution
-            
-            last_called[key] = now
-            return func(*args, **kwargs)
-        return wrapper
-    return decorator
-
-# Usage in hooks.py
-@debounce_hook(timeout=300)
-def expensive_calculation(doc):
-    """Expensive calculation with debouncing"""
-    # Expensive logic here
-    pass
-```
-
-**2. Hook Error Handling:**
-```python
-# Robust hook error handling
-def safe_hook_execution(hook_name, hook_function):
-    """Decorator for safe hook execution"""
-    def wrapper(*args, **kwargs):
-        try:
-            return hook_function(*args, **kwargs)
-        except Exception as e:
-            # Log error but don't break the flow
-            frappe.log_error(f"Hook {hook_name} failed: {str(e)}")
-            
-            # Return default value if applicable
-            if hook_name.startswith("validate_"):
-                return False
-            elif hook_name.startswith("calculate_"):
-                return 0
-            return None
-    return wrapper
-
-# Usage
-@safe_hook_execution("validate_sales_order")
-def validate_sales_order(doc):
-    # Validation logic
-    pass
-```
-
-**3. Hook Performance Monitoring:**
-```python
-# Hook performance monitoring
-import time
 import frappe
 
-class HookPerformanceMonitor:
-    def __init__(self):
-        self.metrics = {}
-    
-    def monitor_hook(self, hook_name):
-        """Decorator to monitor hook performance"""
-        def decorator(func):
-            @wraps(func)
-            def wrapper(*args, **kwargs):
-                start_time = time.time()
-                
-                try:
-                    result = func(*args, **kwargs)
-                    success = True
-                    error = None
-                except Exception as e:
-                    result = None
-                    success = False
-                    error = str(e)
-                
-                end_time = time.time()
-                duration = end_time - start_time
-                
-                # Record metrics
-                self.record_metrics(hook_name, duration, success, error)
-                
-                return result
-            return wrapper
-        return decorator
-    
-    def record_metrics(self, hook_name, duration, success, error):
-        """Record hook performance metrics"""
-        if hook_name not in self.metrics:
-            self.metrics[hook_name] = {
-                'total_calls': 0,
-                'total_time': 0,
-                'failures': 0,
-                'avg_time': 0
-            }
-        
-        metrics = self.metrics[hook_name]
-        metrics['total_calls'] += 1
-        metrics['total_time'] += duration
-        metrics['avg_time'] = metrics['total_time'] / metrics['total_calls']
-        
-        if not success:
-            metrics['failures'] += 1
-        
-        # Log slow hooks
-        if duration > 1.0:  # 1 second threshold
-            frappe.logger.warning(f"Slow hook: {hook_name} took {duration:.2f}s")
-        
-        # Log failing hooks
-        if not success:
-            frappe.logger.error(f"Hook failed: {hook_name} - {error}")
-
-# Usage
-monitor = HookPerformanceMonitor()
-
-@monitor.monitor_hook("validate_sales_order")
-def validate_sales_order(doc):
-    # Validation logic
-    pass
-```
-
-#### Advanced Hook Techniques
-
-**1. Conditional Hook Registration:**
-```python
-# In hooks.py - Conditional hook registration
+# In hooks.py
 # IMPORTANT: hooks.py is imported at startup, before the database is available
 # (e.g. during bench migrate on a fresh site). Never call frappe.db inside
 # module-level code in hooks.py — it will crash on fresh installs.
@@ -557,171 +259,6 @@ def daily_maintenance(doc=None, method=None):
 # For dev-only assets, use frappe.conf (reads site_config.json, safe at import):
 if frappe.conf.get("developer_mode"):
     app_include_js = "/assets/my_app/js/dev.js"
-```
-
-**2. Hook Dependencies:**
-```python
-# In hooks.py - Hook dependency management
-doc_events = {
-    "Sales Order": {
-        "validate": "my_app.sales_order.validate_sales_order",
-        "before_save": "my_app.sales_order.calculate_totals",
-        # Hook that depends on validation result
-        "on_submit": "my_app.sales_order.create_deliveries"
-    }
-}
-
-# Ensure calculate_totals runs after validation
-def validate_sales_order(doc, method):
-    """Sales order validation"""
-    # Perform validation
-    if not doc.customer:
-        frappe.throw("Customer is required")
-    
-    # Store validation result for other hooks
-    doc._validation_passed = True
-
-def create_deliveries(doc, method):
-    """Create deliveries only if validation passed"""
-    if not getattr(doc, '_validation_passed', False):
-        frappe.throw("Cannot create deliveries for invalid order")
-    
-    # Create deliveries
-    create_delivery_records(doc)
-```
-
-**3. Cross-App Communication:**
-```python
-# In hooks.py - Cross-app integration
-app_include_js = "/assets/my_app/js/integration.js"
-
-# Whitelist methods for cross-app communication
-whitelisted_methods = [
-    "my_app.integrations.get_customer_data",
-    "my_app.integrations.update_inventory",
-    "my_app.integrations.sync_with_external_system"
-]
-
-# Integration hooks
-integration_hooks = {
-    "external_system": {
-        "on_update": "my_app.integrations.handle_external_update",
-        "on_submit": "my_app.integrations.notify_external_system"
-    }
-}
-```
-
-#### Hook Debugging and Troubleshooting
-
-**Hook Debugging Tools:**
-```python
-# In hooks.py - Hook debugging utilities
-def debug_hooks():
-    """Enable hook debugging"""
-    # Add debugging to all hooks
-    import frappe
-    
-    original_hooks = {}
-    
-    def debug_wrapper(hook_name, hook_function):
-        original_hooks[hook_name] = hook_function
-        
-        @wraps(hook_function)
-        def wrapper(*args, **kwargs):
-            frappe.logger.info(f"Executing hook: {hook_name}")
-            frappe.logger.info(f"Args: {args}")
-            frappe.logger.info(f"Kwargs: {kwargs}")
-            
-            result = hook_function(*args, **kwargs)
-            
-            frappe.logger.info(f"Hook {hook_name} completed")
-            return result
-        return wrapper
-    
-    # Wrap all doc_events
-    for doctype, events in doc_events.items():
-        for event, handler in events.items():
-            doc_events[doctype][event] = debug_wrapper(f"{doctype}_{event}", handler)
-    
-    # Wrap scheduler events
-    for frequency, events in scheduler_events.items():
-        for i, handler in enumerate(events):
-            scheduler_events[frequency][i] = debug_wrapper(f"{frequency}_{i}", handler)
-
-# Enable debugging in development
-if frappe.conf.developer_mode:
-    debug_hooks()
-```
-
-**Hook Performance Analysis:**
-```python
-# In hooks.py - Performance analysis utilities
-def analyze_hook_performance():
-    """Analyze hook performance over time"""
-    import time
-    from collections import defaultdict
-    
-    performance_data = defaultdict(list)
-    
-    def analyze_wrapper(hook_name, hook_function):
-        @wraps(hook_function)
-        def wrapper(*args, **kwargs):
-            start_time = time.time()
-            try:
-                result = hook_function(*args, **kwargs)
-                success = True
-                error = None
-            except Exception as e:
-                result = None
-                success = False
-                error = str(e)
-            
-            end_time = time.time()
-            duration = end_time - start_time
-            
-            performance_data[hook_name].append({
-                'duration': duration,
-                'success': success,
-                'error': error,
-                'timestamp': end_time
-            })
-            
-            return result
-        return wrapper
-    
-    # Wrap all hooks temporarily
-    # (This would be done in a development environment)
-    
-    return performance_data
-
-# Generate performance report
-def generate_performance_report():
-    """Generate hook performance report"""
-    data = analyze_hook_performance()
-    
-    report = "# Hook Performance Report\n\n"
-    
-    for hook_name, calls in data.items():
-        if not calls:
-            continue
-        
-        total_calls = len(calls)
-        total_time = sum(call['duration'] for call in calls)
-        avg_time = total_time / total_calls
-        failures = sum(1 for call in calls if not call['success'])
-        
-        report += f"## {hook_name}\n"
-        report += f"- Total Calls: {total_calls}\n"
-        report += f"- Total Time: {total_time:.2f}s\n"
-        report += f"- Average Time: {avg_time:.3f}s\n"
-        report += f"- Failures: {failures}\n"
-        report += f"- Success Rate: {((total_calls - failures) / total_calls) * 100:.1f}%\n\n"
-    
-    # Write report to file
-    with open('hook_performance_report.md', 'w') as f:
-        f.write(report)
-    
-    frappe.logger.info("Hook performance report generated")
 ```
 
 ### 3.3 modules.txt Organization
@@ -765,26 +302,33 @@ my_custom_app/
 
 ### 3.4 patches.txt and the Patch System
 
-Patches manage database schema changes over time.
+Patches are one-off Python functions that `bench migrate` runs once per site, for example to move data after a schema change. Each line of `patches.txt` is the dotted path of a module that has an `execute()` function. Frappe records executed lines in the `Patch Log` DocType and skips them on later migrations.
 
 ```txt
-# Format: patch_version:description
-2023-01-01:add_custom_fields.py:Add custom fields to Sales Order
-2023-01-15:update_customer_data.py:Update customer data structure
-2023-02-01:remove_deprecated_fields.py:Remove deprecated fields
+[pre_model_sync]
+# Run BEFORE DocType JSON changes are applied to the database
+my_custom_app.patches.v1_0.rename_old_field
+
+[post_model_sync]
+# Run AFTER the schema has been synced (most patches belong here)
+my_custom_app.patches.v1_0.add_custom_fields
+my_custom_app.patches.v1_1.update_customer_data
 ```
+
+To make a patch run again, change its line, e.g. append a comment: `my_custom_app.patches.v1_0.add_custom_fields #2`.
 
 #### Creating Patches
 
 ```python
-# patches/2023-01-01/add_custom_fields.py
+# my_custom_app/patches/v1_0/add_custom_fields.py
+# (patches/ and patches/v1_0/ each need an __init__.py)
 
-import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
 
 def execute():
     """Add custom fields to Sales Order"""
-    
+
     custom_fields = {
         "Sales Order": [
             {
@@ -793,19 +337,18 @@ def execute():
                 "fieldtype": "Select",
                 "options": "Low\nMedium\nHigh",
                 "insert_after": "customer",
-                "depends_on": "eval:doc.docstatus == 0"
             },
             {
                 "fieldname": "custom_notes",
                 "label": "Custom Notes",
-                "fieldtype": "Text Editor",
-                "insert_after": "terms_and_conditions"
-            }
+                "fieldtype": "Small Text",
+                "insert_after": "custom_priority",
+            },
         ]
     }
-    
+
+    # No frappe.db.commit() needed: migrate commits after each patch
     create_custom_fields(custom_fields)
-    frappe.db.commit()
 ```
 
 ### 3.5 Fixtures Folder
@@ -814,8 +357,9 @@ Fixtures allow you to export and import configuration data.
 
 #### Common Fixture Types
 
-```python
-# fixtures/custom_fields.json
+Exported files are named after the DocType, e.g. `fixtures/custom_field.json`:
+
+```json
 [
     {
         "doctype": "Custom Field",
@@ -828,30 +372,37 @@ Fixtures allow you to export and import configuration data.
         "insert_after": "customer"
     }
 ]
+```
 
-# fixtures/role_profiles.json
+`fixtures/role_profile.json`:
+
+```json
 [
     {
         "doctype": "Role Profile",
         "name": "Custom Manager",
-        "role": "Custom Manager",
+        "role_profile": "Custom Manager",
         "roles": [
             {"role": "Sales Manager"},
-            {"role": "Custom User"}
+            {"role": "Sales User"}
         ]
     }
 ]
+```
 
-# fixtures/property_setters.json
+`fixtures/property_setter.json`:
+
+```json
 [
     {
         "doctype": "Property Setter",
-        "name": "Sales Order-label-customer-Client",
+        "name": "Sales Order-customer-label",
+        "doctype_or_field": "DocField",
         "doc_type": "Sales Order",
+        "field_name": "customer",
         "property": "label",
         "property_type": "Data",
-        "value": "Client",
-        "field_name": "customer"
+        "value": "Client"
     }
 ]
 ```
@@ -859,15 +410,18 @@ Fixtures allow you to export and import configuration data.
 #### Exporting Fixtures
 
 ```bash
-# Export specific DocTypes
+# Export the fixtures declared in the `fixtures` hook of every installed app
 bench --site dev.local export-fixtures
 
-# Export all fixtures
-bench --site dev.local export-fixtures --all
+# Only for one app
+bench --site dev.local export-fixtures --app my_custom_app
 
-# Export specific fixtures
-bench --site dev.local export-doc "Custom Field"
+# Export a single document into its module folder (developer mode)
+bench --site dev.local export-doc "Role Profile" "Custom Manager"
 ```
+
+Fixtures are imported again on every `bench migrate`, so a fixture always overwrites manual changes made to the same record on the site.
+
 
 ### 3.6 Public Directory
 
@@ -953,103 +507,35 @@ The `templates` directory contains Jinja templates for various purposes.
 </header>
 ```
 
-## 🛠️ Practical Exercises
+### 3.8 Packaging: pyproject.toml and `__init__.py`
 
-### Exercise 3.1: Create a Complete App Structure
+#### pyproject.toml Transition (Frappe v15)
 
-1. Create a new app with proper structure
-2. Set up `hooks.py` with various hooks
-3. Create `modules.txt` with multiple modules
-4. Add fixtures for configuration
-
-### Exercise 3.2: Implement Hooks
-
-1. Create document event handlers
-2. Set up scheduled tasks
-3. Add custom navigation items
-4. Implement API endpoints
-
-### Exercise 3.3: Manage Database Changes
-
-1. Create a patch to add custom fields
-2. Export and import fixtures
-3. Test patch execution
-4. Verify data integrity
-
-## 🚀 Best Practices
-
-### File Organization
-
-- **Keep related files together** in module directories
-- **Use descriptive naming** for files and functions
-- **Separate concerns** between UI, business logic, and data access
-- **Document your hooks** with comments explaining their purpose
-
-### Hook Management
-
-- **Minimize hook usage** to only necessary integrations
-- **Use descriptive function names** for hook handlers
-- **Handle errors gracefully** in hook functions
-- **Test hooks thoroughly** in different scenarios
-
-### Patch Management
-
-- **Use semantic versioning** for patch naming
-- **Write backward-compatible patches** when possible
-- **Test patches on staging** before production
-- **Document patch dependencies** and execution order
-
-## 📖 Further Reading
-
-- [Frappe App Development Guide](https://frappeframework.com/docs/user/en/development/app-development)
-- [Hooks Reference](https://frappeframework.com/docs/user/en/development/hooks)
-- [Patch System Documentation](https://frappeframework.com/docs/user/en/development/patch-system)
-
-## 🎯 Chapter Summary
-
-Understanding app anatomy is crucial for effective Frappe development:
-
-- **Structure matters** - Organize files logically within modules
-- **Hooks are powerful** - Use them to integrate with the framework
-- **Patches manage change** - Keep database schema evolution under control
-- **Fixtures enable configuration** - Export and import settings easily
-- **Assets complete the experience** - JavaScript, CSS, and templates enhance UX
-
----
-
-**Next Chapter**: Advanced DocType design and metadata management.
-
-
----
-
-## 📌 Addendum: pyproject.toml in Frappe v15 & the __init__.py Requirement
-
-### pyproject.toml Transition (Frappe v15)
-
-Frappe v15 moves away from `setup.py` toward the modern Python packaging standard using `pyproject.toml`.  If you scaffold a new app with `bench new-app` on v15 you will get a `pyproject.toml` instead of `setup.py`.
+Apps created with `bench new-app` on v15 are described by a `pyproject.toml`; v14 created a `setup.py` and `requirements.txt` instead.
 
 ```toml
-# pyproject.toml (Frappe v15 style)
-[build-system]
-requires = ["flit_core>=3.4,<4"]
-build-backend = "flit_core.buildapi"
-
+# pyproject.toml (as generated on v15)
 [project]
 name = "my_custom_app"
-version = "1.0.0"
+authors = [
+    { name = "Your Company", email = "you@example.com" },
+]
 description = "A custom ERPNext application"
 requires-python = ">=3.10"
+readme = "README.md"
+dynamic = ["version"]          # read from __version__ in my_custom_app/__init__.py
 dependencies = [
-    "frappe",
+    # frappe is installed and managed by bench; list only extra PyPI packages
 ]
 
-[project.urls]
-Homepage = "https://github.com/your-org/my_custom_app"
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
 ```
 
-If you are maintaining a v14 app and want to stay compatible with v15, add a `pyproject.toml` alongside your existing `setup.py` — bench will prefer `pyproject.toml` when present.
+A complete example is in `my_custom_app/pyproject.toml` in this chapter's folder. Do not list `frappe` or `erpnext` under `dependencies`; declare app dependencies with `required_apps` in `hooks.py`.
 
-### __init__.py is Required in Every Package Directory
+#### __init__.py is Required in Every Package Directory
 
 Every directory that Python needs to treat as a package **must** contain an `__init__.py` file, even if it is empty.  Missing `__init__.py` files are a common source of `ModuleNotFoundError` in Frappe apps.
 
@@ -1071,18 +557,9 @@ my_custom_app/
 │       └── import_data.py
 ```
 
-A quick way to create missing `__init__.py` files across your app:
+`bench new-app` and the "New DocType" form (in developer mode) create these files for you. When you add a package folder by hand (`patches/v1_0/`, `utils/`, `api/`), create its `__init__.py` yourself. Do not create them blindly in every directory: `public/`, `templates/`, `node_modules/` and `.git/` are not Python packages.
 
-```bash
-find apps/my_custom_app -type d -exec touch {}/__init__.py \;
-```
-
-
----
-
-## Addendum: Source Article Insights
-
-### Professional App Boilerplate Setup
+### 3.9 Professional App Boilerplate Setup
 
 When you run `bench new-app your-app-name`, Frappe creates a skeleton. Here's the professional setup process to make it production-ready.
 
@@ -1096,37 +573,9 @@ bench new-app your_app_name
 # App License: MIT
 ```
 
-**Step 2: Set up `pyproject.toml` (Frappe v15+)**
+**Step 2: Check `pyproject.toml`**
 
-> **Note:** Frappe v15+ uses `pyproject.toml` instead of `setup.py`. If you are on v14, use `setup.py` as shown in the v14 note below.
-
-```toml
-[build-system]
-requires = ["flit_core >=3.4,<4"]
-build-backend = "flit_core.buildapi"
-
-[project]
-name = "your_app_name"
-version = "0.1.0"
-description = "Your comprehensive app description"
-readme = "README.md"
-license = { text = "MIT" }
-authors = [{ name = "Your Organization", email = "contact@yourorg.com" }]
-requires-python = ">=3.10"
-dependencies = ["frappe"]
-
-[tool.flit.module]
-name = "your_app_name"
-```
-
-> **v14 fallback:** If you are on Frappe v14, use `setup.py` instead:
-> ```python
-> from setuptools import setup, find_packages
-> setup(name="your_app_name", version="0.1.0", packages=find_packages(),
->       zip_safe=False, include_package_data=True, install_requires=["frappe"])
-> ```
-
-`pyproject.toml` is the identity card of your app — without it, dependencies won't install automatically, version tracking for patches may fail, and deployment won't work properly.
+`bench new-app` generated it (section 3.8). It is the identity card of your app: fill in the description and authors, and add any PyPI packages you need to `dependencies`.
 
 **Step 3: Version and constants**
 
@@ -1156,16 +605,21 @@ DEFAULT_TIMEOUT = 30
 
 Import via `__init__.py` so you can call constants directly:
 ```python
-import my_app, frappe
+import frappe
+from frappe import _
+
+import my_app
+
 frappe.throw(_(my_app.ERRORS.get("no_permission")))
 ```
 
-**Step 4: `requirements.txt`**
-```txt
-# frappe -- https://github.com/frappe/frappe is installed via 'bench init'
-# Add your app-specific dependencies here:
-# requests>=2.28.0
-# pandas>=1.5.0
+**Step 4: Python dependencies**
+
+On v15 list extra PyPI packages in `pyproject.toml`; on v14 in `requirements.txt`:
+```toml
+dependencies = [
+    "requests>=2.28.0",
+]
 ```
 
 **Step 5: Branding in `hooks.py`**
@@ -1179,6 +633,7 @@ website_context = {
 }
 
 # Installation hooks
+after_install = "your_app.utils.install.after_install"
 after_migrate = "your_app.utils.install.after_migrate"
 ```
 
@@ -1190,14 +645,10 @@ import frappe
 def after_install():
     set_app_logo()
     set_system_settings()
-    set_navbar_settings()
     set_website_settings()
 
 def after_migrate():
     set_app_logo()
-    set_system_settings()
-    set_navbar_settings()
-    set_website_settings()
 
 def set_app_logo():
     app_logo = frappe.get_hooks("app_logo_url")[-1]
@@ -1206,8 +657,6 @@ def set_app_logo():
 def set_system_settings():
     settings = frappe.get_doc("System Settings")
     settings.session_expiry = "12:00"
-    settings.login_with_email_link = False
-    settings.allow_guests_to_upload_files = True
     settings.link_field_results_limit = 10
     settings.save()
 
@@ -1265,9 +714,7 @@ Branch workflow: `dev → staging → main`
 
 Use `upstream` (not `origin`) to point to the central shared repository — `origin` is typically your personal fork.
 
----
-
-### DocType Namespacing in Frappe
+### 3.10 DocType Namespacing in Frappe
 
 Frappe deliberately avoids traditional namespacing (like `hr.Employee`) in favor of short, clear names (`Employee`). This is a conscious design choice prioritizing simplicity.
 
@@ -1284,23 +731,22 @@ frappe.get_doc("hr.Department", self.department)
 
 **How Frappe prevents conflicts without namespacing:**
 
-1. **App Isolation** — each app is a separate entity with its own file structure:
+1. **App isolation** — each app keeps its DocTypes in its own folders:
 ```
 apps/
-  hr/hr/doctype/employee/employee.json    # module: "HR"
-  payroll/payroll/doctype/employee/...    # module: "Payroll"
+  app_a/app_a/hr/doctype/employee/employee.json                  # DocType "Employee"
+  app_b/app_b/payroll/doctype/payroll_employee/payroll_employee.json   # DocType "Payroll Employee"
 ```
 
-2. **Database-level uniqueness** — each DocType gets its own table:
+2. **Database-level uniqueness** — the table name is `tab` + the DocType name, so DocType names must be unique on a site:
 ```sql
-CREATE TABLE `tabEmployee` (...);          -- From HR App
-CREATE TABLE `tabPayrollEmployee` (...);   -- From Payroll App
+CREATE TABLE `tabEmployee` (...);           -- DocType "Employee"
+CREATE TABLE `tabPayroll Employee` (...);   -- DocType "Payroll Employee"
 ```
 
-3. **Site-level App Registry** — only installed apps can register DocTypes:
-```python
-# site_config.json
-{"installed_apps": ["frappe", "erpnext", "hr"]}
+3. **Site-level app registry** — only apps installed on the site contribute DocTypes. The list is stored in the site's database (not in `site_config.json`):
+```bash
+bench --site dev.local list-apps
 ```
 
 **Critical rules:**
@@ -1309,12 +755,10 @@ CREATE TABLE `tabPayrollEmployee` (...);   -- From Payroll App
 - Same rule applies to **module names** — module names must be unique per site
 
 ```python
-# Runtime resolution: when you call frappe.get_doc("Employee", "EMP-001")
-# Frappe:
-# 1. Checks DocType cache (includes app metadata)
-# 2. Verifies DocType exists in installed apps
-# 3. Loads schema from DocType JSON
-# 4. Queries tabEmployee
+# Runtime resolution: when you call frappe.get_doc("Employee", "EMP-001") Frappe
+# 1. loads the DocType's metadata (cached; stored in tabDocType / tabDocField)
+# 2. imports the controller class from the module folder of the owning app
+# 3. reads the row from tabEmployee
 ```
 
 **Best practice for naming custom DocTypes:**
@@ -1333,13 +777,11 @@ site2.local → installed: [frappe, payroll] → has tabEmployee (Payroll schema
 ```
 
 
----
+### 3.11 How to Rename a Module
 
-## 📌 Addendum: How to Rename a Module in Frappe
+Renaming a module requires changes in both the UI and the source code. Do all five steps — skipping any one causes "Module not found" errors.
 
-Renaming a module requires changes in both the UI and the source code. Do all four steps — skipping any one causes "Module not found" errors.
-
-### Step 1: Rename via Module Def (UI)
+#### Step 1: Rename via Module Def (UI)
 
 1. Go to **Module Def** from the Desk
 2. Open the module you want to rename
@@ -1347,7 +789,7 @@ Renaming a module requires changes in both the UI and the source code. Do all fo
 4. If a module with the new name already exists, select **"Merge with existing"**
 5. Confirm
 
-### Step 2: Rename the Folder in Source Code
+#### Step 2: Rename the Folder in Source Code
 
 ```
 apps/your_app/your_app/old_module_name/
@@ -1357,7 +799,7 @@ apps/your_app/your_app/new_module_name/
 
 Use `snake_case` for the folder name.
 
-### Step 3: Update DocType JSON Files
+#### Step 3: Update DocType JSON Files
 
 For every DocType under the renamed module, open its `.json` file and update the `"module"` field:
 
@@ -1373,7 +815,7 @@ apps/your_app/your_app/new_module_name/doctype/your_doctype/your_doctype.json
 
 The `"module"` value must be **Title Case** (e.g., `"Parent Attachments"`), while the folder name is `snake_case` (e.g., `parent_attachments`).
 
-### Step 4: Update `modules.txt`
+#### Step 4: Update `modules.txt`
 
 ```
 apps/your_app/your_app/modules.txt
@@ -1386,16 +828,17 @@ New Module Name
 Other Module
 ```
 
-### Step 5: Rebuild and Migrate
+#### Step 5: Rebuild and Migrate
 
 ```bash
-bench build
-bench clear-cache
-bench migrate
-bench restart
+bench --site dev.local migrate
+bench --site dev.local clear-cache
+bench build --app your_app
 ```
 
-### Common Mistakes
+Then restart `bench start` (development) or run `bench restart` (production).
+
+#### Common Mistakes
 
 | Mistake | Result |
 |---|---|
@@ -1404,6 +847,76 @@ bench restart
 | Old module name left in `modules.txt` | Duplicate module entries |
 | Skipping `bench migrate` | Database not synced with new module name |
 
-### When a Patch Is Also Needed
+#### When a Patch Is Also Needed
 
 If the module rename affects an **existing production site** (not a fresh install), write a patch to handle the rename for sites already running the old module name. See chapter 22 for the patch pattern.
+
+## 🛠️ Practical Exercises
+
+### Exercise 3.1: Create a Complete App Structure
+
+**Starting state:** a bench with a site `dev.local` in developer mode and no custom app.
+
+Create an app with `bench new-app`, add a second module to `modules.txt`, install the app, and declare Custom Field fixtures in `hooks.py`.
+
+**Done when:** `bench --site dev.local list-apps` shows the app, both modules appear in the Module Def list, and `bench --site dev.local export-fixtures --app <app>` writes `fixtures/custom_field.json`.
+
+### Exercise 3.2: Implement Hooks
+
+**Starting state:** the app from Exercise 3.1 with an empty `doc_events` and `scheduler_events`.
+
+Add a `validate` handler for ToDo that rejects an empty description, a `daily` scheduler job that logs the number of open ToDos, and a `doctype_js` script for ToDo.
+
+**Done when:** saving an empty ToDo shows your error message, `bench --site dev.local execute <app>.tasks.<job>` writes a line to the log, and the browser console shows your script running on the ToDo form.
+
+### Exercise 3.3: Manage Database Changes
+
+**Starting state:** the app from Exercise 3.2; Sales Order has no `custom_priority` field.
+
+Write a patch that adds the field, register it under `[post_model_sync]` in `patches.txt`, and run `bench --site dev.local migrate`.
+
+**Done when:** the field appears on the Sales Order form, a Patch Log record exists for your patch, and a second `migrate` does not run it again.
+
+## 🚀 Best Practices
+
+### File Organization
+
+- **Keep related files together** in module directories
+- **Use descriptive naming** for files and functions
+- **Separate concerns** between UI, business logic, and data access
+- **Document your hooks** with comments explaining their purpose
+
+### Hook Management
+
+- **Minimize hook usage** to only necessary integrations
+- **Use descriptive function names** for hook handlers
+- **Handle errors gracefully** in hook functions
+- **Test hooks thoroughly** in different scenarios
+
+### Patch Management
+
+- **Group patches in versioned folders** (`patches/v1_0/`, `patches/v1_1/`)
+- **Write backward-compatible patches** when possible
+- **Test patches on staging** before production
+- **Document patch dependencies** and execution order
+
+## 📖 Further Reading
+
+- [Frappe App Development Guide](https://frappeframework.com/docs/user/en/development/app-development)
+- [Hooks Reference](https://frappeframework.com/docs/user/en/development/hooks)
+- [Patch System Documentation](https://frappeframework.com/docs/user/en/development/patch-system)
+
+## 🎯 Chapter Summary
+
+Understanding app anatomy is crucial for effective Frappe development:
+
+- **Structure matters** - Organize files logically within modules
+- **Hooks are powerful** - Use them to integrate with the framework
+- **Patches manage change** - Keep database schema evolution under control
+- **Fixtures enable configuration** - Export and import settings easily
+- **Assets complete the experience** - JavaScript, CSS, and templates enhance UX
+
+---
+
+**Next Chapter**: Advanced DocType design and metadata management.
+

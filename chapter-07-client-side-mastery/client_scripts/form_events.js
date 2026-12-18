@@ -2,7 +2,12 @@
  * Form Events Examples
  * Chapter 7: Client-Side Mastery
  * 
- * Demonstrates common form events and their usage
+ * Demonstrates common form events and their usage.
+ *
+ * The examples use Sales Order because its fields are familiar. ERPNext's own
+ * Sales Order script already fetches customer/item details and calculates
+ * totals, so use Examples 2 and 3 as patterns for your own DocTypes rather
+ * than adding them to Sales Order as they are.
  */
 
 // Example 1: Basic Form Events
@@ -16,10 +21,8 @@ frappe.ui.form.on('Sales Order', {
 			});
 		}
 		
-		// Set field properties
-		if (frm.doc.customer_type === 'Individual') {
-			frm.set_df_property('tax_id', 'hidden', 1);
-		}
+		// Show the PO date only when a customer PO number has been entered
+		frm.toggle_display('po_date', !!frm.doc.po_no);
 	},
 	
 	// Triggered when form is loaded for the first time
@@ -46,13 +49,12 @@ frappe.ui.form.on('Sales Order', {
 	},
 	
 	// Triggered before form is submitted
-	// NOTE: before_submit is synchronous in Frappe — setting frappe.validated = false
-	// inside an async frappe.confirm() callback does NOT reliably block submission.
-	// Use a server-side on_submit validation or a custom button instead for async checks.
+	// NOTE: Frappe continues as soon as this handler returns (it only waits for
+	// a returned Promise or for pending server calls). Setting
+	// frappe.validated = false later, inside a frappe.confirm() callback, is
+	// therefore too late to block the submission. Enforce the rule in the
+	// controller's before_submit on the server.
 	before_submit: function(frm) {
-		// For high-value orders, use a custom "Submit" button that shows a confirm
-		// dialog and then calls frm.savesubmit() only on confirmation.
-		// The pattern below is intentionally kept simple and synchronous.
 		if (frm.doc.grand_total > 100000) {
 			// Warn the user via a non-blocking alert; actual guard is server-side.
 			frappe.show_alert({
@@ -104,7 +106,7 @@ frappe.ui.form.on('Sales Order', {
 	},
 	
 	// Discount percentage change
-	discount_percentage: function(frm) {
+	additional_discount_percentage: function(frm) {
 		calculate_totals(frm);
 	}
 });
@@ -173,7 +175,7 @@ function calculate_totals(frm) {
 	let total = 0;
 	
 	// Sum all item amounts
-	frm.doc.items.forEach(function(item) {
+	(frm.doc.items || []).forEach(function(item) {
 		total += item.amount || 0;
 	});
 	
@@ -181,8 +183,8 @@ function calculate_totals(frm) {
 	
 	// Apply discount
 	let discount_amount = 0;
-	if (frm.doc.discount_percentage) {
-		discount_amount = total * frm.doc.discount_percentage / 100;
+	if (frm.doc.additional_discount_percentage) {
+		discount_amount = total * frm.doc.additional_discount_percentage / 100;
 	}
 	
 	frm.set_value('discount_amount', discount_amount);

@@ -2,7 +2,9 @@
  * Custom Dialog Examples
  * Chapter 7: Client-Side Mastery
  * 
- * Demonstrates creating custom dialogs and prompts
+ * Demonstrates creating custom dialogs and prompts.
+ *
+ * Methods under custom_app.api.* are whitelisted functions you write yourself.
  */
 
 // Example 1: Simple Dialog
@@ -33,50 +35,29 @@ function show_simple_dialog() {
 	d.show();
 }
 
-// Example 2: Multi-Step Dialog
-function show_wizard_dialog() {
-	let step = 1;
-	
+// Example 2: Dialog with Conditional Fields
+// depends_on works in dialogs as it does in forms
+function show_conditional_dialog() {
 	let d = new frappe.ui.Dialog({
-		title: __('Setup Wizard - Step {0}', [step]),
-		fields: get_wizard_fields(step)
-	});
-	
-	d.set_primary_action(__('Next'), function() {
-		let values = d.get_values();
-		
-		if (step < 3) {
-			step++;
-			d.set_title(__('Setup Wizard - Step {0}', [step]));
-			d.fields = get_wizard_fields(step);
-			d.refresh();
-		} else {
-			// Final step
-			complete_wizard(values);
+		title: __('Configure'),
+		fields: [
+			{fieldname: 'mode', fieldtype: 'Select', label: __('Mode'), options: 'Auto\nManual', default: 'Auto'},
+			{
+				fieldname: 'manual_value',
+				fieldtype: 'Float',
+				label: __('Value'),
+				depends_on: "eval:doc.mode=='Manual'",
+				mandatory_depends_on: "eval:doc.mode=='Manual'"
+			}
+		],
+		primary_action_label: __('Apply'),
+		primary_action: function(values) {
+			console.log(values);
 			d.hide();
 		}
 	});
 	
 	d.show();
-}
-
-function get_wizard_fields(step) {
-	const field_sets = {
-		1: [
-			{fieldname: 'company_name', fieldtype: 'Data', label: __('Company Name'), reqd: 1},
-			{fieldname: 'country', fieldtype: 'Link', label: __('Country'), options: 'Country', reqd: 1}
-		],
-		2: [
-			{fieldname: 'currency', fieldtype: 'Link', label: __('Currency'), options: 'Currency', reqd: 1},
-			{fieldname: 'fiscal_year', fieldtype: 'Data', label: __('Fiscal Year'), reqd: 1}
-		],
-		3: [
-			{fieldname: 'admin_email', fieldtype: 'Data', label: __('Admin Email'), options: 'Email', reqd: 1},
-			{fieldname: 'admin_password', fieldtype: 'Password', label: __('Admin Password'), reqd: 1}
-		]
-	};
-	
-	return field_sets[step] || [];
 }
 
 // Example 3: Confirmation Dialog
@@ -95,7 +76,7 @@ function confirm_delete_records(records) {
 }
 
 // Example 4: Prompt Dialog
-function prompt_for_reason() {
+function prompt_for_reason(frm) {
 	frappe.prompt({
 		fieldname: 'reason',
 		fieldtype: 'Small Text',
@@ -103,30 +84,20 @@ function prompt_for_reason() {
 		reqd: 1
 	}, function(values) {
 		// Process with reason
-		cancel_document_with_reason(values.reason);
+		cancel_document_with_reason(frm, values.reason);
 	}, __('Cancel Document'));
 }
 
 // Example 5: Multi-Field Prompt
-function prompt_for_payment_details() {
+// frm is a submitted Sales Invoice
+function prompt_for_payment_details(frm) {
 	frappe.prompt([
-		{
-			fieldname: 'payment_method',
-			fieldtype: 'Select',
-			label: __('Payment Method'),
-			options: 'Cash\nCredit Card\nBank Transfer',
-			reqd: 1
-		},
 		{
 			fieldname: 'amount',
 			fieldtype: 'Currency',
 			label: __('Amount'),
+			default: frm.doc.outstanding_amount,
 			reqd: 1
-		},
-		{
-			fieldname: 'reference_no',
-			fieldtype: 'Data',
-			label: __('Reference Number')
 		},
 		{
 			fieldname: 'remarks',
@@ -134,42 +105,38 @@ function prompt_for_payment_details() {
 			label: __('Remarks')
 		}
 	], function(values) {
-		create_payment_entry(values);
+		create_payment_entry(frm, values);
 	}, __('Payment Details'));
 }
 
 // Example 6: Dialog with Dynamic Fields
+// Builds a quick-entry dialog from the mandatory fields of a DocType.
+// frappe.model.with_doctype loads the metadata if it is not on the client yet.
 function show_dynamic_dialog(doctype) {
-	frappe.call({
-		method: 'frappe.client.get_meta',
-		args: {
-			doctype: doctype
-		},
-		callback: function(r) {
-			if (r.message) {
-				let fields = r.message.fields
-					.filter(f => !f.hidden && f.fieldtype !== 'Table')
-					.map(f => ({
-						fieldname: f.fieldname,
-						fieldtype: f.fieldtype,
-						label: f.label,
-						options: f.options,
-						reqd: f.reqd
-					}));
-				
-				let d = new frappe.ui.Dialog({
-					title: __('Create {0}', [doctype]),
-					fields: fields,
-					primary_action_label: __('Create'),
-					primary_action: function(values) {
-						create_document(doctype, values);
-						d.hide();
-					}
-				});
-				
-				d.show();
+	frappe.model.with_doctype(doctype, function() {
+		let fields = frappe.get_meta(doctype).fields
+			.filter(f => f.reqd && !f.hidden
+				&& !frappe.model.no_value_type.includes(f.fieldtype)
+				&& !frappe.model.table_fields.includes(f.fieldtype))
+			.map(f => ({
+				fieldname: f.fieldname,
+				fieldtype: f.fieldtype,
+				label: __(f.label),
+				options: f.options,
+				reqd: f.reqd
+			}));
+		
+		let d = new frappe.ui.Dialog({
+			title: __('Create {0}', [__(doctype)]),
+			fields: fields,
+			primary_action_label: __('Create'),
+			primary_action: function(values) {
+				create_document(doctype, values);
+				d.hide();
 			}
-		}
+		});
+		
+		d.show();
 	});
 }
 
@@ -226,21 +193,38 @@ function delete_records(records) {
 	});
 }
 
-function cancel_document_with_reason(reason) {
-	cur_frm.set_value('cancellation_reason', reason);
-	cur_frm.save().then(() => {
-		cur_frm.amend_doc();
+function cancel_document_with_reason(frm, reason) {
+	// A submitted document cannot be edited and saved from the client.
+	// Let a server method store the reason and cancel the document in one
+	// transaction, then reload the form.
+	frappe.call({
+		method: 'custom_app.api.cancel_with_reason',
+		args: {
+			doctype: frm.doc.doctype,
+			name: frm.doc.name,
+			reason: reason
+		},
+		freeze: true,
+		callback: function() {
+			frm.reload_doc();
+		}
 	});
 }
 
-function create_payment_entry(values) {
+function create_payment_entry(frm, values) {
+	// get_payment_entry returns an unsaved Payment Entry for the given document
 	frappe.call({
 		method: 'erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry',
-		args: values,
+		args: {
+			dt: frm.doc.doctype,
+			dn: frm.doc.name,
+			party_amount: values.amount
+		},
 		callback: function(r) {
 			if (r.message) {
-				frappe.model.sync(r.message);
-				frappe.set_route('Form', 'Payment Entry', r.message.name);
+				r.message.remarks = values.remarks;
+				let doc = frappe.model.sync(r.message)[0];
+				frappe.set_route('Form', doc.doctype, doc.name);
 			}
 		}
 	});

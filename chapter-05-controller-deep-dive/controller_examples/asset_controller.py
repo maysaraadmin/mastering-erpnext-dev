@@ -1,499 +1,247 @@
-# -*- coding: utf-8 -*-
 """
-Asset Controller Example
-Chapter 5: The Controller – Document Class Deep Dive
+Tracked Asset Controller Example
+Chapter 5: The Controller - Document Class Deep Dive
 
-This example demonstrates a complete asset management controller
-with all lifecycle hooks, validation, and business logic for ERPNext v16/Frappe v16.
+A complete controller for a submittable custom DocType, for Frappe/ERPNext v14 and v15.
 
-Updated with comprehensive type hints and modern Frappe framework practices.
+The DocType is called "Tracked Asset" (not "Asset") because ERPNext already ships
+an "Asset" DocType with its own controller. The DocTypes used here are the ones
+defined in projects/asset_management/:
+
+- Tracked Asset              (this controller)
+- Tracked Asset Category     (depreciation_method, useful_life, enable_maintenance,
+                              maintenance_frequency, total_assets, total_value)
+- Tracked Asset Maintenance  (asset, maintenance_date, maintenance_type, maintenance_status)
+- Asset Assignment           (asset)
+
+Lifecycle hooks used: autoname, before_insert, before_validate, validate,
+on_update, on_submit, on_cancel, on_trash.
 """
 
-from typing import List, Dict, Any, Optional, Union
 import frappe
-from frappe.model.document import Document
-from frappe.utils import flt, cint, getdate, add_days, today
 from frappe import _
+from frappe.model.document import Document
+from frappe.model.naming import make_autoname
+from frappe.utils import add_months, flt, getdate, today
 
-class Asset(Document):
-    """
-    Asset Management Controller
-    Demonstrates complete document lifecycle management for ERPNext v16.
-    
-    Version Compatibility Notes:
-    - Document hooks: validate(), before_save(), on_submit(), after_submit(), etc.
-    - frappe.throw(): Standard error handling in v16
-    - frappe.db.exists(): Optimized for existence checks
-    - frappe.cache(): Standard caching mechanisms
-    - Type hints: Supported for better IDE integration
-    
-    Security Notes:
-    - Always validate user permissions before operations
-    - Use parameterized queries for database operations
-    - Implement proper audit logging
-    """
-    
-    def __init__(self, *args, **kwargs) -> None:
-        """Initialize asset with custom properties"""
-        super().__init__(*args, **kwargs)
-        
-        # Custom properties
-        self._maintenance_history: List[Dict[str, Any]] = []
-        self._deprecation_warnings: List[str] = []
-        
-        # Capture original status BEFORE any changes so validate() can use it.
-        # Must be done in __init__ (not before_save) since validate() runs first
-        # in the Frappe lifecycle: validate → before_save → save → on_update.
-        if not self.is_new():
-            self._original_status: Optional[str] = frappe.db.get_value(
-                self.doctype, self.name, 'status'
-            )
-        else:
-            self._original_status = None
-        
-        # Load additional data if not new
-        if not self.is_new():
-            self.load_asset_history()
-    
-    def load_asset_history(self) -> None:
-        """Load asset maintenance and depreciation history"""
-        if self.name:
-            self._maintenance_history = frappe.get_all('Asset Maintenance History',
-                filters={'asset': self.name},
-                fields=['date', 'type', 'description', 'cost'],
-                order_by='date desc'
-            )
-    
-    def autoname(self) -> None:
-        """Generate asset name automatically"""
-        if not self.name:
-            # Format: ASSET-<CATEGORY_CODE>-<SEQUENCE>
-            category_code = frappe.db.get_value('Asset Category', self.asset_category, 'code') or 'GEN'
-            sequence = frappe.db.get_value('Series', f'ASSET-{category_code}-', 'current') or 0
-            
-            sequence += 1
-            self.name = f"ASSET-{category_code}-{sequence:06d}"
-            
-            # Update series
-            frappe.db.set_value('Series', f'ASSET-{category_code}-', 'current', sequence)
-    
-    def validate(self) -> None:
-        """Main validation hook"""
+MAINTENANCE_INTERVAL_MONTHS = {"Monthly": 1, "Quarterly": 3, "Half-Yearly": 6, "Yearly": 12}
+
+VALID_STATUS_TRANSITIONS = {
+    "In Stock": ["In Use", "Under Maintenance", "Scrapped"],
+    "In Use": ["Under Maintenance", "In Stock", "Scrapped"],
+    "Under Maintenance": ["In Use", "In Stock", "Scrapped"],
+    "Scrapped": [],  # Terminal state
+}
+
+
+class TrackedAsset(Document):
+    # ------------------------------------------------------------------
+    # Naming
+    # ------------------------------------------------------------------
+
+    def autoname(self):
+        """Name the asset ASSET-<CATEGORY CODE>-000001.
+
+        make_autoname() reads and increments the counter atomically; never
+        read and write the series counter yourself.
+        """
+        category_code = (self.asset_category or "GEN")[:3].upper()
+        self.name = make_autoname(f"ASSET-{category_code}-.######")
+
+    # ------------------------------------------------------------------
+    # Insert / validate
+    # ------------------------------------------------------------------
+
+    def before_insert(self):
+        """Runs once, before the first save of a new document."""
+        if not self.purchase_date:
+            self.purchase_date = today()
+        if not self.status:
+            self.status = "In Stock"
+
+    def before_validate(self):
+        """Fill in defaults before validation looks at them."""
+        if not self.asset_name and self.item_code:
+            self.asset_name = frappe.db.get_value("Item", self.item_code, "item_name")
+        if self.asset_name:
+            self.asset_name = self.asset_name.strip()
+
+    def validate(self):
+        """Runs on every save and on submit. Throw to stop the save."""
         self.validate_required_fields()
-        self.validate_asset_category()
+        self.set_category_defaults()
         self.validate_purchase_details()
-        self.validate_deprecation_settings()
-        self.validate_location_and_status()
-        self.validate_financial_data()
-    
-    def validate_required_fields(self) -> None:
-        """Validate required fields"""
-        required_fields: List[str] = ['asset_category', 'item_code', 'asset_name']
-        
-        for field in required_fields:
-            if not self.get(field):
-                frappe.throw(_(f"{field.replace('_', ' ').title()} is required"))
-    
-    def validate_asset_category(self) -> None:
-        """Validate asset category and set defaults"""
-        if self.asset_category:
-            category = frappe.get_doc('Asset Category', self.asset_category)
-            
-            # Set default depreciation method if not set
-            if not self.depreciation_method:
-                self.depreciation_method = category.depreciation_method
-            
-            # Set default useful life if not set
-            if not self.useful_life:
-                self.useful_life = category.useful_life
-            
-            # Validate category is active
-            if category.status != 'Active':
-                frappe.throw(_("Asset Category must be active"))
-    
-    def validate_purchase_details(self) -> None:
-        """Validate purchase information"""
-        if self.purchase_date:
-            if getdate(self.purchase_date) > getdate(today()):
-                frappe.throw(_("Purchase date cannot be in the future"))
-        
-        if self.purchase_amount and self.purchase_amount <= 0:
-            frappe.throw(_("Purchase amount must be greater than zero"))
-        
-        # Validate purchase date vs commissioning date
+        self.validate_depreciation_settings()
+        self.validate_status_transition()
+        # Derived values are computed here (not in before_save) because the
+        # checks below depend on them: validate runs before before_save.
+        self.calculate_depreciation()
+        self.calculate_current_value()
+
+    def validate_required_fields(self):
+        for fieldname in ("asset_category", "asset_name"):
+            if not self.get(fieldname):
+                frappe.throw(_("{0} is required").format(_(self.meta.get_label(fieldname))))
+
+    def set_category_defaults(self):
+        category = frappe.get_cached_doc("Tracked Asset Category", self.asset_category)
+        if not self.depreciation_method:
+            self.depreciation_method = category.depreciation_method
+        if not self.useful_life:
+            self.useful_life = category.useful_life
+
+    def validate_purchase_details(self):
+        if self.purchase_date and getdate(self.purchase_date) > getdate(today()):
+            frappe.throw(_("Purchase date cannot be in the future"))
+
+        if flt(self.purchase_amount) < 0:
+            frappe.throw(_("Purchase amount cannot be negative"))
+
         if self.commissioning_date and self.purchase_date:
             if getdate(self.commissioning_date) < getdate(self.purchase_date):
                 frappe.throw(_("Commissioning date cannot be before purchase date"))
-    
-    def validate_deprecation_settings(self) -> None:
-        """Validate depreciation settings"""
-        if self.depreciation_method == 'Straight Line':
-            if not self.useful_life or self.useful_life <= 0:
-                frappe.throw(_("Useful life is required for Straight Line depreciation"))
-        
-        elif self.depreciation_method == 'Written Down Value':
-            if not self.depreciation_rate or self.depreciation_rate <= 0:
-                frappe.throw(_("Depreciation rate is required for Written Down Value depreciation"))
-        
-        # Validate salvage value
-        if self.salvage_value and self.purchase_amount:
-            if self.salvage_value >= self.purchase_amount:
-                frappe.throw(_("Salvage value cannot be greater than or equal to purchase amount"))
-    
-    def validate_location_and_status(self) -> None:
-        """Validate asset location and status"""
-        if self.location:
-            # Validate location exists
-            if not frappe.db.exists('Location', self.location):
-                frappe.throw(_("Location {0} does not exist").format(self.location))
-        
-        # Status transition validation
-        if self._original_status and self._original_status != self.status:
-            self.validate_status_transition()
-    
-    def validate_status_transition(self) -> None:
-        """Validate asset status transitions"""
-        valid_transitions: Dict[str, List[str]] = {
-            'In Stock': ['In Use', 'Under Maintenance', 'Scrapped'],
-            'In Use': ['Under Maintenance', 'In Stock', 'Scrapped'],
-            'Under Maintenance': ['In Use', 'In Stock', 'Scrapped'],
-            'Scrapped': []  # Terminal state
-        }
-        
-        if self.status not in valid_transitions.get(self._original_status, []):
-            frappe.throw(_("Cannot transition from {0} to {1}").format(
-                self._original_status, self.status
-            ))
-    
-    def validate_financial_data(self) -> None:
-        """Validate financial calculations"""
-        if self.purchase_amount:
-            # Calculate current value
-            self.calculate_current_value()
-            
-            # Validate current value is not negative
-            if self.current_value < 0:
-                frappe.throw(_("Current value cannot be negative"))
-    
-    def before_save(self) -> None:
-        """Called before saving the document"""
-        # Note: _original_status is captured in __init__ so validate() can use it.
-        # Do NOT re-assign it here — before_save runs after validate().
-        
-        # Calculate derived fields
-        self.calculate_depreciation()
-        self.calculate_current_value()
-        
-        # Set defaults
-        self.set_default_values()
-        
-        # Format data
-        self.format_data()
-    
-    def before_insert(self) -> None:
-        """Called before inserting new document"""
-        # Set initial values
-        if not self.purchase_date:
-            self.purchase_date = today()
-        
-        if not self.status:
-            self.status = 'In Stock'
-        
-        # Initialize depreciation
-        self.accumulated_depreciation = 0
-        self.current_value = self.purchase_amount or 0
-        
-        # Generate asset ID
-        self.asset_id = self.generate_asset_id()
-    
-    def calculate_depreciation(self) -> None:
-        """Calculate depreciation based on method"""
+
+    def validate_depreciation_settings(self):
+        if self.depreciation_method == "Straight Line" and flt(self.useful_life) <= 0:
+            frappe.throw(_("Useful life is required for Straight Line depreciation"))
+
+        if self.depreciation_method == "Written Down Value" and flt(self.depreciation_rate) <= 0:
+            frappe.throw(_("Depreciation rate is required for Written Down Value depreciation"))
+
+        if self.salvage_value and flt(self.salvage_value) >= flt(self.purchase_amount):
+            frappe.throw(_("Salvage value must be less than the purchase amount"))
+
+    def validate_status_transition(self):
+        """Compare with the saved version of the document.
+
+        get_doc_before_save() returns the document as it is in the database
+        (None for a new document). Do not query for old values in __init__.
+        """
+        previous = self.get_doc_before_save()
+        if not previous or previous.status == self.status:
+            return
+
+        if self.status not in VALID_STATUS_TRANSITIONS.get(previous.status, []):
+            frappe.throw(_("Cannot change status from {0} to {1}").format(previous.status, self.status))
+
+    # ------------------------------------------------------------------
+    # Calculations
+    # ------------------------------------------------------------------
+
+    def calculate_depreciation(self):
         if not self.purchase_amount or not self.purchase_date:
             return
-        
-        if self.depreciation_method == 'Straight Line':
-            self.calculate_straight_line_depreciation()
-        elif self.depreciation_method == 'Written Down Value':
-            self.calculate_wdv_depreciation()
-    
-    def calculate_straight_line_depreciation(self) -> None:
-        """Calculate straight line depreciation"""
-        if not self.useful_life:
+
+        depreciable_amount = flt(self.purchase_amount) - flt(self.salvage_value)
+        days_owned = (getdate(today()) - getdate(self.purchase_date)).days
+
+        if self.depreciation_method == "Straight Line" and self.useful_life:
+            annual_depreciation = depreciable_amount / self.useful_life
+            depreciation = annual_depreciation * days_owned / 365
+        elif self.depreciation_method == "Written Down Value" and self.depreciation_rate:
+            years_owned = days_owned / 365.25
+            remaining = flt(self.purchase_amount) * ((1 - flt(self.depreciation_rate) / 100) ** years_owned)
+            depreciation = flt(self.purchase_amount) - remaining
+        else:
             return
-        
-        # Annual depreciation
-        annual_depreciation = (self.purchase_amount - (self.salvage_value or 0)) / self.useful_life
-        
-        # Calculate days since purchase
-        days_since_purchase = (getdate(today()) - getdate(self.purchase_date)).days
-        
-        # Calculate accumulated depreciation
-        self.accumulated_depreciation = min(
-            (annual_depreciation * days_since_purchase) / 365,
-            self.purchase_amount - (self.salvage_value or 0)
-        )
-    
-    def calculate_wdv_depreciation(self) -> None:
-        """Calculate written down value depreciation"""
-        if not self.depreciation_rate:
-            return
-        
-        # Calculate years since purchase
-        years_since_purchase = (getdate(today()) - getdate(self.purchase_date)).days / 365.25
-        
-        # WDV formula: Value = Purchase Amount * (1 - Rate/100)^Years
-        current_value = self.purchase_amount * ((1 - self.depreciation_rate/100) ** years_since_purchase)
-        
-        self.accumulated_depreciation = self.purchase_amount - current_value
-        
-        # Ensure depreciation doesn't exceed purchase amount minus salvage value
-        max_depreciation = self.purchase_amount - (self.salvage_value or 0)
-        self.accumulated_depreciation = min(self.accumulated_depreciation, max_depreciation)
-    
-    def calculate_current_value(self) -> None:
-        """Calculate current asset value"""
-        if self.purchase_amount:
-            self.current_value = self.purchase_amount - (self.accumulated_depreciation or 0)
-            
-            # Ensure current value doesn't go below salvage value
-            if self.salvage_value and self.current_value < self.salvage_value:
-                self.current_value = self.salvage_value
-    
-    def set_default_values(self) -> None:
-        """Set default values"""
-        if not self.asset_name and self.item_code:
-            self.asset_name = frappe.db.get_value('Item', self.item_code, 'item_name')
-    
-    def format_data(self) -> None:
-        """Format data for consistency"""
-        if self.asset_name:
-            self.asset_name = self.asset_name.strip().title()
-    
-    def on_update(self) -> None:
-        """Called after document is saved"""
-        # Update asset statistics
-        self.update_asset_statistics()
-        
-        # Send notifications for status changes
-        if self._original_status and self._original_status != self.status:
-            self.send_status_change_notification()
-        
-        # Log asset activity
-        self.log_asset_activity()
-    
-    def on_submit(self) -> None:
-        """Called after document is submitted"""
-        # Create asset register entry
-        self.create_asset_register_entry()
-        
-        # Update inventory if applicable
-        self.update_inventory()
-        
-        # Schedule maintenance if required
+
+        self.accumulated_depreciation = min(depreciation, depreciable_amount)
+
+    def calculate_current_value(self):
+        self.current_value = flt(self.purchase_amount) - flt(self.accumulated_depreciation)
+
+    # ------------------------------------------------------------------
+    # After the row is written
+    # ------------------------------------------------------------------
+
+    def on_update(self):
+        """Runs after every save (insert, save and submit). The transaction is still open."""
+        self.update_category_statistics()
+
+        if self.has_value_changed("status"):
+            previous = self.get_doc_before_save()
+            self.notify_asset_managers(
+                _("Asset {0}: status changed from {1} to {2}").format(
+                    self.name, previous.status if previous else _("New"), self.status
+                )
+            )
+
+    def on_submit(self):
+        """Runs after docstatus has become 1."""
         self.schedule_maintenance()
-        
-        # Send confirmation
-        self.send_submission_confirmation()
-    
-    def on_cancel(self) -> None:
-        """Called after document is cancelled"""
-        # Reverse asset register entry
-        self.reverse_asset_register_entry()
-        
-        # Cancel scheduled maintenance
+        self.notify_asset_managers(_("Asset {0} has been submitted").format(self.name))
+
+    def on_cancel(self):
+        """Runs after docstatus has become 2."""
         self.cancel_scheduled_maintenance()
-        
-        # Send cancellation notification
-        self.send_cancellation_notification()
-    
-    def before_trash(self) -> None:
-        """Called before deleting the document"""
-        # Check if asset can be deleted
-        if self.status == 'In Use':
-            frappe.throw(_("Cannot delete asset that is currently in use"))
-        
-        # Check for related documents
-        if self.has_related_transactions():
-            frappe.throw(_("Cannot delete asset with related transactions"))
-    
-    def on_trash(self) -> None:
-        """Called after deleting the document"""
-        # Clean up related data
-        self.cleanup_related_data()
-    
-    def generate_asset_id(self) -> str:
-        """Generate unique asset ID"""
-        import uuid
-        return str(uuid.uuid4())[:8].upper()
-    
-    def update_asset_statistics(self) -> None:
-        """Update asset statistics"""
-        # Update category statistics
-        frappe.db.sql("""
-            UPDATE `tabAsset Category`
-            SET total_assets = (
-                SELECT COUNT(*) FROM `tabAsset` 
-                WHERE asset_category = %(category)s AND docstatus != 2
-            ),
-            total_value = (
-                SELECT COALESCE(SUM(current_value), 0) FROM `tabAsset` 
-                WHERE asset_category = %(category)s AND docstatus != 2
-            )
-            WHERE name = %(category)s
-        """, {
-            'category': self.asset_category
-        })
-    
-    def send_status_change_notification(self) -> None:
-        """Send notification for status change"""
-        recipients = self.get_notification_recipients()
-        
-        if recipients:
-            frappe.sendmail(
-                recipients=recipients,
-                subject=_('Asset Status Changed'),
-                template='asset_status_change',
-                args={
-                    'asset': self.name,
-                    'asset_name': self.asset_name,
-                    'old_status': self._original_status,
-                    'new_status': self.status,
-                    'changed_by': frappe.session.user
-                }
-            )
-    
-    def get_notification_recipients(self) -> List[str]:
-        """Get list of notification recipients"""
-        recipients: List[str] = []
-        
-        # Add asset manager
-        if self.asset_manager:
-            recipients.append(self.asset_manager)
-        
-        # Add location manager
-        if self.location:
-            location_manager = frappe.db.get_value('Location', self.location, 'manager')
-            if location_manager:
-                recipients.append(location_manager)
-        
-        # Remove duplicates
-        return list(set(recipients))
-    
-    def log_asset_activity(self) -> None:
-        """Log asset activity using Frappe's built-in logger.
-        
-        NOTE: 'Asset Activity Log' is not a standard Frappe DocType.
-        If you need a persistent audit trail, define this DocType in your app
-        or use frappe.log_error() / a custom DocType. For now we use the logger.
+        self.notify_asset_managers(_("Asset {0} has been cancelled").format(self.name))
+
+    def on_trash(self):
+        """Runs BEFORE the row is deleted; throw here to block the deletion.
+
+        (There is no before_trash hook. after_delete runs once the row is gone.)
         """
-        activity_type = 'Status Change' if self._original_status != self.status else 'Update'
-        description = (
-            f"Asset {self.name} status changed from "
-            f"{self._original_status or 'New'} to {self.status}"
+        if self.status == "In Use":
+            frappe.throw(_("Cannot delete an asset that is currently in use"))
+
+        if frappe.db.exists("Asset Assignment", {"asset": self.name, "docstatus": 1}):
+            frappe.throw(_("Cannot delete an asset that has submitted assignments"))
+
+        frappe.db.delete("Tracked Asset Maintenance", {"asset": self.name, "docstatus": 0})
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def update_category_statistics(self):
+        """Keep the totals on the category in step (parameterised SQL)."""
+        totals = frappe.db.sql(
+            """
+            SELECT COUNT(*), COALESCE(SUM(current_value), 0)
+            FROM `tabTracked Asset`
+            WHERE asset_category = %(category)s AND docstatus != 2
+            """,
+            {"category": self.asset_category},
+        )[0]
+
+        frappe.db.set_value(
+            "Tracked Asset Category",
+            self.asset_category,
+            {"total_assets": totals[0], "total_value": totals[1]},
         )
-        frappe.logger("asset").info(f"[{activity_type}] {description} by {frappe.session.user}")
-    
-    def create_asset_register_entry(self) -> None:
-        """Create entry in asset register"""
-        register = frappe.get_doc({
-            'doctype': 'Asset Register',
-            'asset': self.name,
-            'transaction_date': self.commissioning_date or self.purchase_date,
-            'transaction_type': 'Commissioning',
-            'value': self.current_value,
-            'status': self.status
-        })
-        register.insert()
-    
-    def reverse_asset_register_entry(self) -> None:
-        """Reverse asset register entry"""
-        frappe.db.sql("""
-            UPDATE `tabAsset Register`
-            SET status = 'Cancelled'
-            WHERE asset = %(asset)s AND status != 'Cancelled'
-        """, {'asset': self.name})
-    
-    def update_inventory(self) -> None:
-        """Update inventory if asset is linked to item"""
-        if self.item_code:
-            # Update item status
-            frappe.db.set_value('Item', self.item_code, 'asset_status', self.status)
-    
-    def schedule_maintenance(self) -> None:
-        """Schedule maintenance if required"""
-        if self.maintenance_frequency and self.commissioning_date:
-            next_maintenance_date = add_days(self.commissioning_date, self.maintenance_frequency)
-            
-            if next_maintenance_date <= today():
-                # Create maintenance schedule
-                maintenance = frappe.get_doc({
-                    'doctype': 'Asset Maintenance Schedule',
-                    'asset': self.name,
-                    'scheduled_date': next_maintenance_date,
-                    'maintenance_type': 'Regular Maintenance'
-                })
-                maintenance.insert()
-    
-    def cancel_scheduled_maintenance(self) -> None:
-        """Cancel scheduled maintenance"""
-        frappe.db.sql("""
-            UPDATE `tabAsset Maintenance Schedule`
-            SET status = 'Cancelled'
-            WHERE asset = %(asset)s AND status = 'Scheduled'
-        """, {'asset': self.name})
-    
-    def send_submission_confirmation(self) -> None:
-        """Send submission confirmation"""
-        recipients = self.get_notification_recipients()
-        
+
+    def schedule_maintenance(self):
+        category = frappe.get_cached_doc("Tracked Asset Category", self.asset_category)
+        months = MAINTENANCE_INTERVAL_MONTHS.get(category.maintenance_frequency)
+        if not category.enable_maintenance or not months:
+            return
+
+        start = self.commissioning_date or self.purchase_date or today()
+        frappe.get_doc(
+            {
+                "doctype": "Tracked Asset Maintenance",
+                "asset": self.name,
+                "maintenance_date": add_months(start, months),
+                "maintenance_type": "Preventive",
+                "maintenance_status": "Scheduled",
+            }
+        ).insert()
+
+    def cancel_scheduled_maintenance(self):
+        for name in frappe.get_all(
+            "Tracked Asset Maintenance",
+            filters={"asset": self.name, "maintenance_status": "Scheduled", "docstatus": 0},
+            pluck="name",
+        ):
+            frappe.db.set_value("Tracked Asset Maintenance", name, "maintenance_status", "Cancelled")
+
+    def notify_asset_managers(self, subject):
+        recipients = frappe.get_all(
+            "Has Role",
+            filters={"role": "Asset Manager", "parenttype": "User"},
+            pluck="parent",
+        )
+        recipients = [user for user in set(recipients) if user not in ("Administrator", "Guest")]
         if recipients:
-            frappe.sendmail(
-                recipients=recipients,
-                subject=_('Asset Submitted Successfully'),
-                template='asset_submission',
-                args={
-                    'asset': self.name,
-                    'asset_name': self.asset_name,
-                    'status': self.status,
-                    'current_value': self.current_value
-                }
-            )
-    
-    def send_cancellation_notification(self) -> None:
-        """Send cancellation notification"""
-        recipients = self.get_notification_recipients()
-        
-        if recipients:
-            frappe.sendmail(
-                recipients=recipients,
-                subject=_('Asset Cancelled'),
-                template='asset_cancellation',
-                args={
-                    'asset': self.name,
-                    'asset_name': self.asset_name,
-                    'cancelled_by': frappe.session.user
-                }
-            )
-    
-    def has_related_transactions(self) -> bool:
-        """Check if asset has related transactions"""
-        related_doctypes: List[str] = ['Asset Maintenance', 'Asset Transfer', 'Asset Valuation']
-        
-        for doctype in related_doctypes:
-            if frappe.db.exists(doctype, {'asset': self.name, 'docstatus': ['!=', 2]}):
-                return True
-        
-        return False
-    
-    def cleanup_related_data(self) -> None:
-        """Clean up related data when asset is deleted"""
-        # NOTE: 'Asset Activity Log' is not a standard DocType — activity is
-        # logged via frappe.logger() in log_asset_activity(). If your app
-        # defines a custom 'Asset Activity Log' DocType, uncomment the line below.
-        # frappe.db.delete('Asset Activity Log', {'asset': self.name})
-        
-        # Delete maintenance schedules
-        frappe.db.delete('Asset Maintenance Schedule', {'asset': self.name})
-        
-        # Delete register entries
-        frappe.db.delete('Asset Register', {'asset': self.name})
+            # Queued in the Email Queue; sent only if the transaction commits
+            frappe.sendmail(recipients=recipients, subject=subject, message=subject)

@@ -2,7 +2,11 @@
  * Field Validation Examples
  * Chapter 7: Client-Side Mastery
  * 
- * Demonstrates client-side validation patterns
+ * Demonstrates client-side validation patterns.
+ *
+ * Client-side validation is a convenience for the user. It can be bypassed
+ * (REST API, data import, another script), so every rule that matters must
+ * also be enforced in the controller's validate() on the server.
  */
 
 // Example 1: Email Validation
@@ -24,11 +28,12 @@ function validate_email(email) {
 
 // Example 2: Phone Number Validation
 frappe.ui.form.on('Customer', {
-	phone: function(frm) {
-		if (frm.doc.phone) {
-			let cleaned = clean_phone_number(frm.doc.phone);
-			if (cleaned) {
-				frm.set_value('phone', cleaned);
+	mobile_no: function(frm) {
+		if (frm.doc.mobile_no) {
+			let cleaned = clean_phone_number(frm.doc.mobile_no);
+			// Only set when it differs, otherwise the handler would trigger itself again
+			if (cleaned !== frm.doc.mobile_no) {
+				frm.set_value('mobile_no', cleaned);
 			}
 		}
 	}
@@ -68,20 +73,13 @@ function validate_date_range(frm) {
 
 // Example 4: Numeric Range Validation
 frappe.ui.form.on('Item', {
-	minimum_order_qty: function(frm) {
-		validate_numeric_range(frm, 'minimum_order_qty', 1, 10000);
+	min_order_qty: function(frm) {
+		validate_numeric_range(frm, 'min_order_qty', 0, 10000);
 	},
 	
-	maximum_order_qty: function(frm) {
-		validate_numeric_range(frm, 'maximum_order_qty', 1, 10000);
-		
-		// Ensure max > min
-		if (frm.doc.maximum_order_qty && frm.doc.minimum_order_qty) {
-			if (frm.doc.maximum_order_qty < frm.doc.minimum_order_qty) {
-				frappe.msgprint(__('Maximum order quantity must be greater than minimum'));
-				frm.set_value('maximum_order_qty', '');
-			}
-		}
+	max_discount: function(frm) {
+		// A percentage
+		validate_numeric_range(frm, 'max_discount', 0, 100);
 	}
 });
 
@@ -120,37 +118,14 @@ frappe.ui.form.on('Sales Order', {
 			return;
 		}
 		
-		// Validate credit limit
-		if (frm.doc.customer && frm.doc.grand_total) {
-			check_credit_limit(frm);
-		}
+		// Frappe waits for server calls started in a handler before it goes on
+		// with the save, so a frappe.call() callback could still set
+		// frappe.validated = false. Checks that need server data (credit limit,
+		// stock, duplicates) nevertheless belong in the controller's validate() /
+		// on_submit(): a client-side check is skipped by the REST API and by
+		// imports. ERPNext checks the credit limit on the server itself.
 	}
 });
-
-function check_credit_limit(frm) {
-	frappe.call({
-		method: 'erpnext.selling.doctype.customer.customer.get_credit_limit',
-		args: {
-			customer: frm.doc.customer,
-			company: frm.doc.company
-		},
-		callback: function(r) {
-			if (r.message) {
-				let credit_limit = r.message.credit_limit;
-				let outstanding = r.message.outstanding_amount;
-				let available_credit = credit_limit - outstanding;
-				
-				if (frm.doc.grand_total > available_credit) {
-					frappe.msgprint({
-						title: __('Credit Limit Exceeded'),
-						message: __('Available credit: {0}', [format_currency(available_credit)]),
-						indicator: 'orange'
-					});
-				}
-			}
-		}
-	});
-}
 
 // Example 6: Duplicate Check
 frappe.ui.form.on('Customer', {

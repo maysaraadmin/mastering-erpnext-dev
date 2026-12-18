@@ -37,15 +37,15 @@ show_usage() {
     echo "App Sources:"
     echo "  github:<username>/<repo>[:<branch>]    Install from GitHub"
     echo "  local:<path>                           Install from local directory"
-    echo "  url:<git-url>[:<branch>]              Install from any Git repository"
+    echo "  url:<git-url>[#<branch>]              Install from any Git repository"
     echo "  erpnext                               Install ERPNext"
     echo
     echo "Options:"
     echo "  -s, --site <site-name>                Install on specific site (default: all sites)"
     echo "  -b, --branch <branch>                 Specify branch (overrides source branch)"
     echo "  -f, --force                           Force reinstall if app exists"
-    echo "  -d, --dev                             Install in development mode"
-    echo "  -r, --requirements                    Install requirements only"
+    echo "  -r, --requirements                    Only get the app and its requirements;"
+    echo "                                        do not install it on any site"
     echo "  --skip-migrate                        Skip database migrations"
     echo "  --skip-build                          Skip building assets"
     echo "  --help                                Show this help message"
@@ -55,6 +55,7 @@ show_usage() {
     echo "  $0 github:frappe/erpnext:version-15  # Install ERPNext v15 from GitHub"
     echo "  $0 local:../my_app                   # Install from local directory"
     echo "  $0 --site dev.local github:user/app  # Install on specific site"
+    echo "  $0 url:https://gitlab.com/user/app.git#develop"
 }
 
 # Parse command line arguments
@@ -63,7 +64,6 @@ parse_args() {
     SITE_NAME=""
     BRANCH=""
     FORCE=false
-    DEV_MODE=false
     REQUIREMENTS_ONLY=false
     SKIP_MIGRATE=false
     SKIP_BUILD=false
@@ -80,10 +80,6 @@ parse_args() {
                 ;;
             -f|--force)
                 FORCE=true
-                shift
-                ;;
-            -d|--dev)
-                DEV_MODE=true
                 shift
                 ;;
             -r|--requirements)
@@ -129,7 +125,8 @@ parse_args() {
 
 # Check if bench exists
 check_bench() {
-    if [ ! -f "bench" ]; then
+    # A bench root has sites/apps.txt and an apps/ folder (there is no file named "bench")
+    if [ ! -f "sites/apps.txt" ] || [ ! -d "apps" ]; then
         log_error "Not in a bench directory. Run this script from your bench root."
         exit 1
     fi
@@ -168,9 +165,11 @@ parse_app_source() {
         SOURCE_TYPE="url"
         GIT_URL="${APP_SOURCE#url:}"
         
-        if [[ "$GIT_URL" == *":"* ]]; then
-            APP_URL="${GIT_URL%:*}"
-            SOURCE_BRANCH="${GIT_URL#*:}"
+        # The branch separator is '#': Git URLs themselves contain ':'
+        # (https://..., git@host:user/repo.git)
+        if [[ "$GIT_URL" == *"#"* ]]; then
+            APP_URL="${GIT_URL%#*}"
+            SOURCE_BRANCH="${GIT_URL##*#}"
         else
             APP_URL="$GIT_URL"
             SOURCE_BRANCH=""
@@ -219,54 +218,15 @@ check_app_exists() {
 get_app() {
     log_info "Getting app: $APP_NAME"
     
-    CMD="bench get-app"
-    
-    case "$SOURCE_TYPE" in
-        "github"|"url")
-            CMD="$CMD $APP_URL"
-            if [ -n "$SOURCE_BRANCH" ]; then
-                CMD="$CMD --branch $SOURCE_BRANCH"
-            fi
-            ;;
-        "local")
-            CMD="$CMD $APP_URL"
-            ;;
-    esac
-    
-    if [ "$DEV_MODE" = true ]; then
-        CMD="$CMD --develop"
+    # get-app also installs the app's Python and Node requirements
+    CMD=(bench get-app "$APP_URL")
+    if [ "$SOURCE_TYPE" != "local" ] && [ -n "$SOURCE_BRANCH" ]; then
+        CMD+=(--branch "$SOURCE_BRANCH")
     fi
     
-    eval "$CMD"
+    "${CMD[@]}"
     
     log_success "App '$APP_NAME' downloaded"
-}
-
-# Install requirements
-install_requirements() {
-    log_info "Installing app requirements..."
-    
-    if [ -f "apps/$APP_NAME/requirements.txt" ]; then
-        log_info "Installing Python requirements..."
-        source env/bin/activate
-        pip install -r "apps/$APP_NAME/requirements.txt"
-    fi
-    
-    if [ -f "apps/$APP_NAME/package.json" ]; then
-        log_info "Installing Node.js requirements..."
-        cd "apps/$APP_NAME"
-        npm install
-        cd ../..
-    fi
-    
-    if [ -f "apps/$APP_NAME/yarn.lock" ]; then
-        log_info "Installing Node.js requirements with yarn..."
-        cd "apps/$APP_NAME"
-        yarn install
-        cd ../..
-    fi
-    
-    log_success "Requirements installed"
 }
 
 # Get target sites
@@ -278,7 +238,10 @@ get_target_sites() {
         fi
         SITES=("$SITE_NAME")
     else
-        mapfile -t SITES < <(bench get-sites)
+        SITES=()
+        for config in sites/*/site_config.json; do
+            [ -f "$config" ] && SITES+=("$(basename "$(dirname "$config")")")
+        done
     fi
     
     log_info "Target sites: ${SITES[*]}"
@@ -330,14 +293,9 @@ create_app_scripts() {
 # Update $APP_NAME app
 cd "\$(dirname "\$0")"
 
+# Pulls the app, then installs requirements, migrates all sites and builds assets
 echo "Updating $APP_NAME..."
-bench update-app $APP_NAME
-
-echo "Running migrations..."
-bench migrate
-
-echo "Building assets..."
-bench build
+bench update --apps $APP_NAME
 
 echo "$APP_NAME updated successfully!"
 EOF
@@ -376,13 +334,13 @@ show_app_info() {
     echo "  Name: $APP_NAME"
     echo "  Source: $APP_URL"
     echo "  Branch: ${SOURCE_BRANCH:-default}"
-    echo "  Installed on: ${SITES[*]}"
+    echo "  Installed on: ${SITES[*]:-(no site)}"
     echo
     echo "Useful Commands:"
     echo "  bench --site <site> install-app $APP_NAME    # Install on additional site"
     echo "  bench --site <site> uninstall-app $APP_NAME   # Uninstall from site"
     echo "  bench remove-app $APP_NAME                    # Remove from bench"
-    echo "  bench update-app $APP_NAME                    # Update app"
+    echo "  bench update --apps $APP_NAME                 # Update app"
     echo
     echo "App Scripts:"
     echo "  ./update-$APP_NAME.sh                         # Update app"
@@ -398,6 +356,7 @@ main() {
     check_app_exists
     get_app
     
+    SITES=()
     if [ "$REQUIREMENTS_ONLY" = false ]; then
         get_target_sites
         install_on_sites
@@ -405,7 +364,6 @@ main() {
         build_assets
     fi
     
-    install_requirements
     create_app_scripts
     show_app_info
 }

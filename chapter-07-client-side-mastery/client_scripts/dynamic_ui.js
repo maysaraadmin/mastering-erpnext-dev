@@ -18,28 +18,31 @@ frappe.ui.form.on('Customer', {
 });
 
 function toggle_fields_by_customer_type(frm) {
-	if (frm.doc.customer_type === 'Company') {
-		frm.set_df_property('tax_id', 'reqd', 1);
-		frm.set_df_property('tax_id', 'hidden', 0);
-		frm.set_df_property('company_name', 'reqd', 1);
-		frm.set_df_property('company_name', 'hidden', 0);
-	} else {
-		frm.set_df_property('tax_id', 'reqd', 0);
-		frm.set_df_property('tax_id', 'hidden', 1);
-		frm.set_df_property('company_name', 'reqd', 0);
-		frm.set_df_property('company_name', 'hidden', 1);
-	}
+	// Tax ID is shown and mandatory for companies only
+	const is_company = frm.doc.customer_type === 'Company';
+	frm.toggle_display('tax_id', is_company);
+	frm.toggle_reqd('tax_id', is_company);
 }
 
 // Example 2: Dynamic Filters
 frappe.ui.form.on('Purchase Order', {
 	onload: function(frm) {
-		// Set dynamic query for supplier
+		// Static filter for the supplier field
 		frm.set_query('supplier', function() {
 			return {
 				filters: {
-					'supplier_group': frm.doc.supplier_group || '',
 					'disabled': 0
+				}
+			};
+		});
+		
+		// Dynamic filter: the function runs each time the dropdown opens,
+		// so it always sees the current company
+		frm.set_query('set_warehouse', function() {
+			return {
+				filters: {
+					'company': frm.doc.company,
+					'is_group': 0
 				}
 			};
 		});
@@ -55,17 +58,20 @@ frappe.ui.form.on('Purchase Order', {
 		});
 	},
 	
-	supplier_group: function(frm) {
-		// Refresh supplier field when group changes
-		frm.set_value('supplier', '');
+	company: function(frm) {
+		// The chosen warehouse may not belong to the new company
+		frm.set_value('set_warehouse', '');
 	}
 });
 
 // Example 3: Custom Buttons and Actions
-frappe.ui.form.on('Asset', {
+// "Tracked Asset" is the custom DocType from projects/asset_management/.
+// The my_app.api.* methods are whitelisted functions you write yourself.
+frappe.ui.form.on('Tracked Asset', {
 	refresh: function(frm) {
+		// Buttons are added in refresh (the toolbar is rebuilt on every refresh).
 		// Add custom buttons based on status
-		if (frm.doc.status === 'Available') {
+		if (frm.doc.status === 'In Stock') {
 			frm.add_custom_button(__('Assign Asset'), function() {
 				show_assignment_dialog(frm);
 			}, __('Actions'));
@@ -83,9 +89,7 @@ frappe.ui.form.on('Asset', {
 		
 		// Add report button
 		frm.add_custom_button(__('Asset History'), function() {
-			frappe.set_route('query-report', 'Asset History', {
-				asset: frm.doc.name
-			});
+			frappe.set_route('query-report', 'Asset Utilization Report');
 		});
 	}
 });
@@ -122,7 +126,7 @@ function show_assignment_dialog(frm) {
 		primary_action_label: __('Assign'),
 		primary_action: function(values) {
 			frappe.call({
-				method: 'asset_management_app.api.assign_asset',
+				method: 'my_app.api.assign_asset',
 				args: {
 					asset: frm.doc.name,
 					employee: values.employee,
@@ -156,7 +160,7 @@ function mark_under_maintenance(frm) {
 
 function release_asset(frm) {
 	frappe.call({
-		method: 'asset_management_app.api.release_asset',
+		method: 'my_app.api.release_asset',
 		args: {
 			asset: frm.doc.name
 		},
@@ -178,7 +182,10 @@ frappe.ui.form.on('Quotation', {
 });
 
 function setup_realtime_updates(frm) {
-	// Listen for real-time events
+	// refresh runs many times: remove the previous listener first, otherwise
+	// every refresh adds another one and the alert fires several times.
+	// The server sends the event with frappe.publish_realtime('quotation_updated', {...}).
+	frappe.realtime.off('quotation_updated');
 	frappe.realtime.on('quotation_updated', function(data) {
 		if (data.quotation === frm.doc.name) {
 			frappe.show_alert({

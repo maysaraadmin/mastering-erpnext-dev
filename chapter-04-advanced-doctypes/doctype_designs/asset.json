@@ -1,9 +1,20 @@
-# Example Asset DocType for Chapter 4
 {
-    "name": "Asset",
+    "name": "Tracked Asset",
     "doctype": "DocType",
+    "description": "Chapter 4 example. Named 'Tracked Asset' because ERPNext already ships a DocType called 'Asset'.",
+    "module": "Asset Management",
     "engine": "InnoDB",
-    "naming_rule": "field:asset_name",
+    "autoname": "field:asset_name",
+    "naming_rule": "By fieldname",
+    "field_order": [
+        "asset_name",
+        "asset_category",
+        "purchase_date",
+        "purchase_amount",
+        "status",
+        "location",
+        "assigned_to"
+    ],
     "fields": [
         {
             "fieldname": "asset_name",
@@ -16,7 +27,7 @@
             "fieldname": "asset_category",
             "fieldtype": "Link",
             "label": "Asset Category",
-            "options": "Asset Category",
+            "options": "Tracked Asset Category",
             "reqd": 1
         },
         {
@@ -42,15 +53,13 @@
         {
             "fieldname": "location",
             "fieldtype": "Data",
-            "label": "Location",
-            "reqd": 0
+            "label": "Location"
         },
         {
             "fieldname": "assigned_to",
             "fieldtype": "Link",
             "label": "Assigned To",
-            "options": "User",
-            "reqd": 0
+            "options": "User"
         }
     ],
     "permissions": [
@@ -59,20 +68,14 @@
             "read": 1,
             "write": 1,
             "create": 1,
-            "delete": 1,
-            "submit": 1,
-            "cancel": 1,
-            "amend": 1
+            "delete": 1
         },
         {
             "role": "Asset Manager",
             "read": 1,
             "write": 1,
             "create": 1,
-            "delete": 1,
-            "submit": 1,
-            "cancel": 1,
-            "amend": 1
+            "delete": 1
         }
     ]
 }

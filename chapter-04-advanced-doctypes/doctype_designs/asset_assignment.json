@@ -1,17 +1,27 @@
-# Example Asset Assignment DocType for Chapter 4
 {
     "name": "Asset Assignment",
     "doctype": "DocType",
+    "description": "Chapter 4 example of a child table. Child tables have no permissions of their own (the parent's apply) and no unique fields.",
+    "module": "Asset Management",
     "istable": 1,
+    "editable_grid": 1,
     "engine": "InnoDB",
+    "field_order": [
+        "asset",
+        "assigned_to",
+        "assignment_date",
+        "return_date",
+        "condition",
+        "notes"
+    ],
     "fields": [
         {
             "fieldname": "asset",
             "fieldtype": "Link",
             "label": "Asset",
-            "options": "Asset",
+            "options": "Tracked Asset",
             "reqd": 1,
-            "unique": 1
+            "in_list_view": 1
         },
         {
             "fieldname": "assigned_to",
@@ -19,55 +29,34 @@
             "label": "Assigned To",
             "options": "User",
             "reqd": 1,
-            "unique": 1
+            "in_list_view": 1
         },
         {
             "fieldname": "assignment_date",
             "fieldtype": "Date",
             "label": "Assignment Date",
             "reqd": 1,
-            "default": "Today"
+            "default": "Today",
+            "in_list_view": 1
         },
         {
             "fieldname": "return_date",
             "fieldtype": "Date",
-            "label": "Return Date",
-            "reqd": 0
+            "label": "Return Date"
         },
         {
             "fieldname": "condition",
             "fieldtype": "Select",
             "label": "Condition",
             "options": "Good\nFair\nPoor\nDamaged",
-            "reqd": 1
+            "reqd": 1,
+            "in_list_view": 1
         },
         {
             "fieldname": "notes",
-            "fieldtype": "Text",
-            "label": "Notes",
-            "reqd": 0
+            "fieldtype": "Small Text",
+            "label": "Notes"
         }
     ],
-    "permissions": [
-        {
-            "role": "System Manager",
-            "read": 1,
-            "write": 1,
-            "create": 1,
-            "delete": 1,
-            "submit": 1,
-            "cancel": 1,
-            "amend": 1
-        },
-        {
-            "role": "Asset Manager",
-            "read": 1,
-            "write": 1,
-            "create": 1,
-            "delete": 1,
-            "submit": 1,
-            "cancel": 1,
-            "amend": 1
-        }
-    ]
+    "permissions": []
 }

@@ -1,0 +1,16 @@
+[project]
+name = "my_custom_app"
+authors = [
+    { name = "Mastering ERPNext Development", email = "contact@example.com" },
+]
+description = "Example application demonstrating Frappe app structure"
+requires-python = ">=3.10"
+# flit reads the version from __version__ in my_custom_app/__init__.py
+dynamic = ["version"]
+dependencies = [
+    # frappe itself is installed and managed by bench; list only extra PyPI packages
+]
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
