@@ -1,0 +1,113 @@
+# CI for the three project apps. Built from the template explained in chapter 17
+# (chapter-17-production-pipeline/ci_cd/github_actions.yml), extended to three apps.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FRAPPE_BRANCH: version-15
+  APPS: asset_management production_planning vendor_portal   # folders under projects/; package is <name>_app
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax errors and undefined names
+        run: |
+          pip install flake8
+          flake8 projects chapter-15-automated-testing --count --select=E9,F63,F7,F82 --show-source --statistics
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=2s --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server mariadb-client libmariadb-dev pkg-config
+          npm install -g yarn
+          pip install frappe-bench
+
+      - name: Configure MariaDB for Frappe
+        run: |
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
+          mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      - name: Initialise bench
+        working-directory: /home/runner
+        run: |
+          bench init --skip-assets --frappe-branch "$FRAPPE_BRANCH" --python "$(which python)" frappe-bench
+          cd frappe-bench
+          bench set-config -g db_host 127.0.0.1
+          bench get-app --skip-assets --branch "$FRAPPE_BRANCH" erpnext
+
+      - name: Add the apps under test
+        working-directory: /home/runner/frappe-bench
+        run: |
+          # The apps are sub-folders of this repository, so do what `bench get-app` does by hand.
+          for NAME in $APPS; do
+            cp -r "$GITHUB_WORKSPACE/projects/$NAME" "apps/${NAME}_app"
+            bench pip install -e "apps/${NAME}_app"
+            echo "${NAME}_app" >> sites/apps.txt
+          done
+          # The chapter 15 tests are written to be copied into an app.
+          cp "$GITHUB_WORKSPACE"/chapter-15-automated-testing/tests/test_*.py \
+            apps/asset_management_app/asset_management_app/asset_management/tests/
+
+      - name: Create test site
+        working-directory: /home/runner/frappe-bench
+        run: |
+          # Redis for cache and queue comes from the bench itself.
+          sed -i 's/^watch:/# watch:/; s/^schedule:/# schedule:/; s/^socketio:/# socketio:/' Procfile
+          bench start &> bench_start.log &
+
+          bench new-site test_site \
+            --db-root-password root \
+            --admin-password admin \
+            --mariadb-user-host-login-scope='%'
+          bench --site test_site install-app erpnext $(for NAME in $APPS; do echo "${NAME}_app"; done)
+          bench --site test_site set-config allow_tests true
+          # ERPNext's own test bootstrap: runs the setup wizard so the site has a Company.
+          bench --site test_site execute erpnext.setup.utils.before_tests
+
+      - name: Run tests
+        working-directory: /home/runner/frappe-bench
+        run: |
+          for NAME in $APPS; do
+            bench --site test_site run-tests --app "${NAME}_app"
+          done
+
+      - name: Show bench log on failure
+        if: failure()
+        run: cat /home/runner/frappe-bench/bench_start.log || true

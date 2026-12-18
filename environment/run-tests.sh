@@ -41,8 +41,10 @@ for APP in asset_management_app production_planning_app vendor_portal_app; do
 done
 
 # Also sync the chapter-15 standalone tests
-docker cp "$REPO_ROOT/chapter-15-automated-testing/tests" \
-    "$CONTAINER:/home/frappe/frappe-bench/apps/asset_management_app/asset_management_app/asset_management/tests"
+for TEST in "$REPO_ROOT"/chapter-15-automated-testing/tests/test_*.py; do
+    docker cp "$TEST" \
+        "$CONTAINER:/home/frappe/frappe-bench/apps/asset_management_app/asset_management_app/asset_management/tests/"
+done
 
 echo ""
 
