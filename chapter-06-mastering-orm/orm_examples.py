@@ -1,7 +1,7 @@
 """
 ORM Examples - Chapter 6: Mastering the Frappe ORM
 
-Runnable examples for Frappe v14 and v15. Everything writes to the ToDo
+Runnable examples for Frappe v15. Everything writes to the ToDo
 DocType (part of Frappe itself) and marks its records with a prefix, so the
 examples can be run on any development site and cleaned up afterwards.
 

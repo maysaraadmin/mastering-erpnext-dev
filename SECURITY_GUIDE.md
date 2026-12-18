@@ -2,7 +2,7 @@
 
 Frappe already implements authentication, sessions, CSRF protection, password hashing, role-based permissions and rate limiting. Secure app code is mostly a matter of **using those controls and not bypassing them**. This guide lists the controls and the mistakes that bypass them.
 
-APIs were checked against Frappe `version-15`; they also apply to v14 unless marked.
+APIs were checked against Frappe `version-15`.
 
 ## 1. Every whitelisted method is a public endpoint
 

@@ -11,7 +11,7 @@ By the end of this chapter, you will be able to:
 - **Run** tests selectively from the bench CLI and collect coverage
 - **Automate** the test run in a CI pipeline
 
-Everything here applies to Frappe v14 and v15 unless a feature is marked otherwise. (Frappe v16 replaces `FrappeTestCase` with `UnitTestCase` / `IntegrationTestCase` in `frappe.tests`; that is outside the scope of this book.)
+Everything here was checked against Frappe v15. (Frappe v16 replaces `FrappeTestCase` with `UnitTestCase` / `IntegrationTestCase` in `frappe.tests`; that is outside the scope of this book.)
 
 ## 📚 Chapter Topics
 

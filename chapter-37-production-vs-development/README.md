@@ -9,7 +9,7 @@ By the end of this chapter you will be able to:
 - Set up a production bench with the supported `bench` commands
 - Deploy a code change to a production site safely
 
-Commands in this chapter were checked against Frappe `version-15` and the current `bench` CLI. They also apply to v14 unless noted.
+Commands in this chapter were checked against Frappe `version-15` and the current `bench` CLI.
 
 ## 37.1 What `developer_mode` really does
 

@@ -166,7 +166,6 @@ apps/your_app/
 ├── your_app/
 │   ├── __init__.py
 │   └── commands.py    ← Commands go here
-├── setup.py
 └── pyproject.toml
 ```
 

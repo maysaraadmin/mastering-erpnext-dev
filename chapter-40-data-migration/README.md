@@ -10,7 +10,7 @@ By the end of this chapter you will be able to:
 - Bring in opening balances for receivables, payables, stock and the general ledger
 - Verify the result and roll back if a load goes wrong
 
-Commands and field names were checked against Frappe and ERPNext `version-15`; they also apply to v14.
+Commands and field names were checked against Frappe and ERPNext `version-15`.
 
 ## 40.1 The usual challenges
 

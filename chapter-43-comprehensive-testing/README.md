@@ -12,7 +12,7 @@ By the end of this chapter you will be able to:
 - Replace external calls and settings in tests with `unittest.mock` and `change_settings`
 - Split a suite across CI jobs with `bench run-parallel-tests`
 
-Commands and APIs were checked against Frappe `version-15`, and apply to v14 as well. (v16 introduces new base classes, `IntegrationTestCase` and `UnitTestCase`; `FrappeTestCase` is the one to use on v14 and v15.)
+Commands and APIs were checked against Frappe `version-15`. (v16 introduces new base classes, `IntegrationTestCase` and `UnitTestCase`; `FrappeTestCase` is the one to use on v14 and v15.)
 
 ## 43.1 Where tests run
 

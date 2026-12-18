@@ -2,7 +2,7 @@
 Tracked Asset Controller Example
 Chapter 5: The Controller - Document Class Deep Dive
 
-A complete controller for a submittable custom DocType, for Frappe/ERPNext v14 and v15.
+A complete controller for a submittable custom DocType, for Frappe/ERPNext v15.
 
 The DocType is called "Tracked Asset" (not "Asset") because ERPNext already ships
 an "Asset" DocType with its own controller. The DocTypes used here are the ones

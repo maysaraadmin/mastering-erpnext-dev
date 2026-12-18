@@ -1,6 +1,6 @@
 # Vendor Portal
 
-A small REST API that lets a supplier's system read and acknowledge its own purchase orders, and receive a signed webhook when a new one is submitted. Requires ERPNext (v14 or v15).
+A small REST API that lets a supplier's system read and acknowledge its own purchase orders, and receive a signed webhook when a new one is submitted. Requires ERPNext v15.
 
 ## Installation
 
