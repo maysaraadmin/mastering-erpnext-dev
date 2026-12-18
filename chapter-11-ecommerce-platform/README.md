@@ -130,9 +130,28 @@ and a `Customer` is the user's `Contact`:
 
 ```python
 # myapp/shop/cart.py
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 from frappe.utils import flt
+
+
+@contextmanager
+def as_system():
+	"""Run a block with system rights, then switch back to the caller.
+
+	ERPNext prices every line through get_item_details, which checks read permission
+	on Item. A portal user has none, and the document's ignore_permissions flag does
+	not reach that check. Use this only after the code has established that the
+	document belongs to the caller.
+	"""
+	user = frappe.session.user
+	frappe.set_user("Administrator")
+	try:
+		yield
+	finally:
+		frappe.set_user(user)
 
 
 def get_customer():
@@ -149,7 +168,11 @@ def get_customer():
 
 
 def get_cart(create=False):
-	"""The session user's open cart, or a new unsaved one."""
+	"""The open cart of the session user's customer, or a new unsaved one.
+
+	The cart belongs to the customer, as in ERPNext's own shop: two contacts of the
+	same customer share it.
+	"""
 	customer = get_customer()
 	name = frappe.db.get_value(
 		"Quotation",
@@ -158,7 +181,6 @@ def get_cart(create=False):
 			"party_name": customer,
 			"order_type": "Shopping Cart",
 			"docstatus": 0,
-			"owner": frappe.session.user,
 		},
 	)
 	if name:
@@ -192,15 +214,16 @@ def add_to_cart(item_code, qty=1):
 
 	# The portal user has no write permission on Quotation; get_cart() has already
 	# restricted the document to their own cart.
-	cart.flags.ignore_permissions = True
-	cart.save()
+	with as_system():
+		cart.save()
 	return {"cart": cart.name, "lines": len(cart.items), "grand_total": cart.grand_total}
 ```
 
 Two things to notice:
 
-- `ignore_permissions` is used only *after* the code has established that the document
-  belongs to the caller. It is never a substitute for that check.
+- `as_system()` is entered only *after* the code has established that the document
+  belongs to the caller. It is never a substitute for that check. Keep the block as
+  small as the save itself.
 - Money comes from the server. The client sends an item code and a quantity, nothing else.
 
 ### 11.4 Checkout: Order First, Then Payment
@@ -215,7 +238,7 @@ import frappe
 from frappe import _
 from erpnext.selling.doctype.quotation.quotation import _make_sales_order
 
-from myapp.shop.cart import get_cart
+from myapp.shop.cart import as_system, get_cart
 
 
 @frappe.whitelist(methods=["POST"])
@@ -224,14 +247,13 @@ def place_order():
 	if not cart or not cart.items:
 		frappe.throw(_("Your cart is empty."))
 
-	cart.flags.ignore_permissions = True
-	cart.submit()
-
-	order = _make_sales_order(cart.name, ignore_permissions=True)
-	order.delivery_date = frappe.utils.add_days(frappe.utils.nowdate(), 7)
-	order.flags.ignore_permissions = True
-	order.insert()
-	order.submit()
+	# get_cart() returned the caller's own cart; see as_system() in cart.py.
+	with as_system():
+		cart.submit()
+		order = _make_sales_order(cart.name, ignore_permissions=True)
+		order.delivery_date = frappe.utils.add_days(frappe.utils.nowdate(), 7)
+		order.insert()
+		order.submit()
 	return {"order": order.name, "grand_total": order.grand_total}
 ```
 

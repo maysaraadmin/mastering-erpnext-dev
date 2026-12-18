@@ -2,7 +2,7 @@
 My Custom App - Hooks Configuration
 Chapter 3: Anatomy of an App
 
-Every name in this file is a hook that Frappe v14/v15 actually reads.
+Every name in this file is a hook that Frappe v15 actually reads.
 Frappe ignores names it does not know, so a misspelt hook fails silently:
 check new hooks against the commented template that `bench new-app` generates.
 

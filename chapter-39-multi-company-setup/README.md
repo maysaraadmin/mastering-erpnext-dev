@@ -10,7 +10,7 @@ By the end of this chapter you will be able to:
 - Set up internal customers and suppliers for inter-company transactions
 - Produce consolidated financial statements for a group
 
-Field names and behaviour were checked against ERPNext `version-15`; the same model applies to v14.
+Field names and behaviour were checked against ERPNext `version-15`.
 
 > For an architecture overview see `resources/diagrams/erpnext_architecture.md`.
 

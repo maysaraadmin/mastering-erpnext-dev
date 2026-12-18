@@ -1,14 +1,19 @@
 {
  "charts": [],
- "content": "[{\"id\":\"xSvHMa\",\"type\":\"onboarding\",\"data\":{\"onboarding_name\":\"Asset Management\",\"col\":12}},{\"id\":\"aB1cDe\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Asset\",\"col\":3}},{\"id\":\"fG2hIj\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Asset Category\",\"col\":3}},{\"id\":\"kL3mNo\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Asset Assignment\",\"col\":3}}]",
+ "content": "[{\"id\":\"aB1cDe\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Tracked Asset\",\"col\":3}},{\"id\":\"fG2hIj\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Tracked Asset Category\",\"col\":3}},{\"id\":\"kL3mNo\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Asset Assignment\",\"col\":3}},{\"id\":\"tam-shortcut\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Tracked Asset Maintenance\",\"col\":3}},{\"id\":\"aur-shortcut\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Asset Utilization Report\",\"col\":3}}]",
  "creation": "2024-01-01 10:00:00.000000",
  "doctype": "Workspace",
+ "for_user": "",
  "hide_custom": 0,
+ "icon": "assets",
  "is_hidden": 0,
  "label": "Asset Management",
+ "links": [],
+ "modified": "2026-12-19 10:00:00.000000",
  "module": "Asset Management",
  "name": "Asset Management",
  "owner": "Administrator",
+ "parent_page": "",
  "public": 1,
  "roles": [],
  "shortcuts": [
@@ -31,48 +36,17 @@
    "label": "Asset Assignment",
    "link_to": "Asset Assignment",
    "type": "DocType"
+  },
+  {
+   "label": "Tracked Asset Maintenance",
+   "link_to": "Tracked Asset Maintenance",
+   "type": "DocType"
+  },
+  {
+   "label": "Asset Utilization Report",
+   "link_to": "Asset Utilization Report",
+   "type": "Report"
   }
  ],
- "links": [
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Assets",
-   "link_count": 0,
-   "link_to": "Tracked Asset",
-   "link_type": "DocType",
-   "onboard": 1,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Tracked Asset Category",
-   "link_count": 0,
-   "link_to": "Tracked Asset Category",
-   "link_type": "DocType",
-   "onboard": 1,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Asset Assignment",
-   "link_count": 0,
-   "link_to": "Asset Assignment",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Tracked Asset Maintenance",
-   "link_count": 0,
-   "link_to": "Tracked Asset Maintenance",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  }
- ]
+ "title": "Asset Management"
 }

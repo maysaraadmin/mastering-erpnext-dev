@@ -3,12 +3,17 @@
  "content": "[{\"id\":\"aB1cDe\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Production Schedule\",\"col\":3}}]",
  "creation": "2024-01-01 10:00:00.000000",
  "doctype": "Workspace",
+ "for_user": "",
  "hide_custom": 0,
+ "icon": "organization",
  "is_hidden": 0,
  "label": "Production Planning",
+ "links": [],
+ "modified": "2026-12-19 10:00:00.000000",
  "module": "Production Planning",
  "name": "Production Planning",
  "owner": "Administrator",
+ "parent_page": "",
  "public": 1,
  "roles": [],
  "shortcuts": [
@@ -19,16 +24,5 @@
    "type": "DocType"
   }
  ],
- "links": [
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Production Schedule",
-   "link_count": 0,
-   "link_to": "Production Schedule",
-   "link_type": "DocType",
-   "onboard": 1,
-   "type": "Link"
-  }
- ]
+ "title": "Production Planning"
 }

@@ -1,6 +1,6 @@
 # Production Planning
 
-Turns submitted Sales Orders into a draft **Production Schedule**, explodes default BOMs into raw-material requirements, and creates ERPNext Work Orders on submit. Requires ERPNext (v14 or v15) with the Manufacturing module set up.
+Turns submitted Sales Orders into a draft **Production Schedule**, explodes default BOMs into raw-material requirements, and creates ERPNext Work Orders on submit. Requires ERPNext v15 with the Manufacturing module set up.
 
 The DocType is called Production Schedule because ERPNext already ships one named Production Plan, and DocType names are global to a site.
 

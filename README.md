@@ -1,6 +1,6 @@
 # Mastering ERPNext Development
 
-A book, in Markdown, on building and customizing ERPNext with the Frappe Framework. It targets Frappe/ERPNext **v14 and v15**; features that need a newer version are labelled where they appear.
+A book, in Markdown, on building and customizing ERPNext with the Frappe Framework. It targets Frappe/ERPNext **v15**, and its apps are tested on v15 by CI. Notes on how v14 differs are for readers coming from it and are not tested; features that need a newer version are labelled where they appear.
 
 The examples were checked by parsing and against the upstream source, but have not all been run on a live site. Treat them as working drafts and test before relying on them.
 

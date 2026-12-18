@@ -3,7 +3,7 @@ Production Schedule Controller Example
 Chapter 5: The Controller - Document Class Deep Dive
 
 A controller with cross-document logic for a submittable custom DocType,
-for Frappe/ERPNext v14 and v15.
+for Frappe/ERPNext v15.
 
 The DocType is called "Production Schedule" (not "Production Plan") because
 ERPNext already ships a "Production Plan" DocType. The fields used here are the

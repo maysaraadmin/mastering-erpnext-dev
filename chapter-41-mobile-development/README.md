@@ -9,7 +9,7 @@ By the end of this chapter you will be able to:
 - Read, create and upload from a mobile client through the REST API
 - Add the server-side pieces a mobile client needs: CORS and purpose-built endpoints
 
-Endpoints and behaviour were checked against Frappe `version-15`; they also apply to v14.
+Endpoints and behaviour were checked against Frappe `version-15`.
 
 ## 41.1 What Frappe already gives you
 

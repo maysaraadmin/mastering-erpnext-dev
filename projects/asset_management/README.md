@@ -1,6 +1,6 @@
 # Asset Management
 
-Tracks company assets through registration, assignment to employees, maintenance and depreciation. Requires ERPNext (v14 or v15), because assets link to Company, Item, Supplier, Location and Employee.
+Tracks company assets through registration, assignment to employees, maintenance and depreciation. Requires ERPNext v15, because assets link to Company, Item, Supplier, Location and Employee.
 
 ERPNext already ships DocTypes named Asset, Asset Category and Asset Maintenance, and DocType names are global to a site. This app therefore uses the names below.
 

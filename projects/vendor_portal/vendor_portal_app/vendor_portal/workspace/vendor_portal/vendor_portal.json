@@ -3,12 +3,17 @@
  "content": "[{\"id\":\"vP1qRs\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Vendor\",\"col\":3}}]",
  "creation": "2024-01-01 10:00:00.000000",
  "doctype": "Workspace",
+ "for_user": "",
  "hide_custom": 0,
+ "icon": "buying",
  "is_hidden": 0,
  "label": "Vendor Portal",
+ "links": [],
+ "modified": "2026-12-19 10:00:00.000000",
  "module": "Vendor Portal",
  "name": "Vendor Portal",
  "owner": "Administrator",
+ "parent_page": "",
  "public": 1,
  "roles": [],
  "shortcuts": [
@@ -19,16 +24,5 @@
    "type": "DocType"
   }
  ],
- "links": [
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Vendor",
-   "link_count": 0,
-   "link_to": "Vendor",
-   "link_type": "DocType",
-   "onboard": 1,
-   "type": "Link"
-  }
- ]
+ "title": "Vendor Portal"
 }
