@@ -1,8 +1,8 @@
 # CI for a Frappe app. Chapter 17: Production Pipeline.
 #
 # TEMPLATE: GitHub only runs workflows stored in .github/workflows/ at the repository
-# root. This book repository has no such folder, so this file has not been executed
-# here. Copy it to .github/workflows/ci.yml and adjust the three values under `env`.
+# root. Copy this file to .github/workflows/ci.yml and adjust the three values under
+# `env`. This repository runs a three-app variant of it: see .github/workflows/ci.yml.
 #
 # As written it tests the Asset Management app from this repository
 # (projects/asset_management). In a repository that contains only your app, set
@@ -70,6 +70,8 @@ jobs:
 
       - name: Configure MariaDB for Frappe
         run: |
+          # Recent MariaDB clients insist on TLS, which the service container does not offer.
+          printf '[client]\nskip-ssl\n' > ~/.my.cnf
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
