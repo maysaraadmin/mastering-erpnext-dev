@@ -10,7 +10,8 @@ readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Your Organization", email = "info@example.com" }]
 requires-python = ">=3.10"
-dependencies = ["frappe"]
+# frappe itself is installed and managed by bench; list only extra PyPI packages
+dependencies = []
 
 [tool.flit.module]
 name = "vendor_portal_app"

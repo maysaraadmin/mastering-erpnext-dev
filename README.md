@@ -101,7 +101,7 @@ Each folder under `projects/` is an installable Frappe app that depends on ERPNe
 | `production_planning_app` | [projects/production_planning](projects/production_planning/README.md) | Turns Sales Orders into production schedules and Work Orders |
 | `vendor_portal_app` | [projects/vendor_portal](projects/vendor_portal/README.md) | REST API and signed webhook for suppliers |
 
-Tests for the apps are in [chapter-15-automated-testing/tests](chapter-15-automated-testing/tests) and in the production planning app.
+Tests for the apps are in [chapter-15-automated-testing/tests](chapter-15-automated-testing/tests) and in each app's `tests/` folder. They run on every push through [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ## Running the apps
 

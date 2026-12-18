@@ -313,7 +313,9 @@ the newest backup being older than expected, and a queue that keeps growing.
 - **test:** starts MariaDB, creates a bench, installs ERPNext and the app, creates a test site and runs `bench --site test_site run-tests --app <app>`.
 - **deploy:** manual (`workflow_dispatch`), gated by a GitHub Environment with required reviewers. It verifies the server's host key and runs `bench update --apps <app>` over SSH.
 
-GitHub runs workflows only from `.github/workflows/`, so copy the file there. Two points
+GitHub runs workflows only from `.github/workflows/`, so copy the file there. This
+repository runs a variant of it for the three project apps:
+[.github/workflows/ci.yml](../.github/workflows/ci.yml). Two points
 worth copying into any pipeline:
 
 - Tests need `allow_tests` set on the site (`bench --site <site> set-config allow_tests true`), and must never run against a production site: test runs create and delete data.
