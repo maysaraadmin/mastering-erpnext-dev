@@ -529,9 +529,9 @@ Relabel it to "Client Name" and make `po_no` mandatory using `frappe.make_proper
 
 ## 📖 Further Reading
 
-- [DocType API Reference](https://frappeframework.com/docs/user/en/api/doc)
-- [Field Types Documentation](https://frappeframework.com/docs/user/en/doctype/field-types)
-- [Property Setter Guide](https://frappeframework.com/docs/user/en/doctype/property-setter)
+- [Understanding DocTypes](https://docs.frappe.io/framework/user/en/basics/doctypes)
+- [Field Types](https://docs.frappe.io/framework/user/en/basics/doctypes/fieldtypes)
+- [Customizing DocTypes](https://docs.frappe.io/framework/user/en/basics/doctypes/customize)
 
 ## 🎯 Chapter Summary
 

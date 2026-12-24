@@ -580,7 +580,7 @@ Access via: Report → top-right menu (⋮) → Print.
 
 ## 📖 Further Reading
 
-- [Frappe Script Report Documentation](https://frappeframework.com/docs/user/en/desk/reports/script-report)
+- [Frappe Script Report Documentation](https://docs.frappe.io/framework/user/en/desk/reports/script-report)
 - [Frappe Charts Documentation](https://frappe.io/charts/docs)
 - [Data Visualization Best Practices](https://www.data-to-viz.com/)
 - [MariaDB Query Optimization](https://mariadb.com/kb/en/query-optimizations/)

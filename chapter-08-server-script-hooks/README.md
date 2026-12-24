@@ -645,8 +645,8 @@ Write a whitelisted method, restricted to one role, that enqueues a `long`-queue
 
 ## 📖 Further Reading
 
-- [Frappe Hooks Documentation](https://frappeframework.com/docs/user/en/python-api/hooks)
-- [Background Jobs Guide](https://frappeframework.com/docs/user/en/api/background_jobs)
+- [Frappe Hooks Documentation](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Background Jobs Guide](https://docs.frappe.io/framework/user/en/api/background_jobs)
 
 ## 🎯 Chapter Summary
 

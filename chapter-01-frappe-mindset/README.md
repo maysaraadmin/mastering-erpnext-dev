@@ -565,8 +565,8 @@ Compare `apps/frappe/frappe/core/doctype/user/` (framework) with `apps/erpnext/e
 
 ## 📖 Further Reading
 
-- [Frappe Framework Architecture](https://frappeframework.com/docs/user/en/introduction/framework-architecture)
-- [DocType API Reference](https://frappeframework.com/docs/user/en/api/doc)
+- [Frappe Framework Architecture](https://docs.frappe.io/framework/user/en/basics/architecture)
+- [Understanding DocTypes](https://docs.frappe.io/framework/user/en/basics/doctypes)
 - [Frappe Source Code on GitHub](https://github.com/frappe/frappe)
 
 ## 🎯 Chapter Summary

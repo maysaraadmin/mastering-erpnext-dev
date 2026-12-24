@@ -51,17 +51,17 @@ V1 returns REST results under `data` and RPC results under `message`. V2 (v15+) 
 # API Key (recommended for integrations)
 # Generate the key and secret on the User document (Settings → API Access)
 curl -H "Authorization: token api_key:api_secret" \
-  https://your-site.com/api/resource/Customer
+  https://erp.example.com/api/resource/Customer
 
 # Session (browser-based)
-curl -X POST https://your-site.com/api/method/login \
+curl -X POST https://erp.example.com/api/method/login \
   -d "usr=admin&pwd=password" -c cookies.txt
 
-curl -b cookies.txt https://your-site.com/api/resource/Customer
+curl -b cookies.txt https://erp.example.com/api/resource/Customer
 
 # OAuth Bearer
 curl -H "Authorization: Bearer <access_token>" \
-  https://your-site.com/api/resource/Customer
+  https://erp.example.com/api/resource/Customer
 ```
 
 API keys belong to a User, so a token request runs with exactly that user's roles and User Permissions. Create a dedicated user with the narrowest roles for each integration.
@@ -198,7 +198,7 @@ class FrappeClient:
         return r.json().get("message")  # /api/method returns "message"
 
 # Usage
-client = FrappeClient("https://your-site.com", "api_key", "api_secret")
+client = FrappeClient("https://erp.example.com", "api_key", "api_secret")
 customers = client.get_list("Customer", filters={"disabled": 0}, fields=["name", "customer_name"])
 ```
 
@@ -226,7 +226,7 @@ def call_payment_gateway(payload, invoice_name):
 
     try:
         response = requests.post(
-            "https://api.payment-gateway.com/charge",
+            "https://api.example.com/charge",
             json=payload,
             # Keep secrets in a Password field and read them with get_password()
             headers={"Authorization": f"Bearer {settings.get_password('api_key')}"},
@@ -587,7 +587,7 @@ When the limit is exceeded, the decorator raises `frappe.RateLimitExceededError`
 
 ## 📖 Further Reading
 
-- [Frappe REST API Documentation](https://frappeframework.com/docs/user/en/api/rest)
+- [Frappe REST API Documentation](https://docs.frappe.io/framework/user/en/api/rest)
 - [API Security Best Practices](https://owasp.org/www-project-api-security/)
 - [REST API Design Guidelines](https://restfulapi.net/)
 

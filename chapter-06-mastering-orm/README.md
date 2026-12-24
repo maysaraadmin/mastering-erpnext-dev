@@ -773,9 +773,8 @@ Write a function that inserts the valid rows and skips the invalid ones using on
 
 ## 📖 Further Reading
 
-- [Frappe Database API](https://frappeframework.com/docs/user/en/api/database)
-- [MySQL Performance Optimization](https://dev.mysql.com/doc/refman/8.0/en/optimization.html)
-- [Database Indexing Guide](https://frappeframework.com/docs/user/en/development/database#indexing)
+- [Frappe Database API](https://docs.frappe.io/framework/user/en/api/database)
+- [MySQL Performance Optimization](https://dev.mysql.com/doc/refman/8.0/en/optimization.html)
 
 ## 🎯 Chapter Summary
 
