@@ -937,9 +937,9 @@ Create a follow-up document in `on_submit`, undo it in `on_cancel`, and reject c
 
 ## 📖 Further Reading
 
-- [Document API Reference](https://frappeframework.com/docs/user/en/api/document)
-- [Controller Hooks Guide](https://frappeframework.com/docs/user/en/development/hooks)
-- [Database Operations](https://frappeframework.com/docs/user/en/development/database)
+- [Document API Reference](https://docs.frappe.io/framework/user/en/api/document)
+- [Controllers](https://docs.frappe.io/framework/user/en/basics/doctypes/controllers)
+- [Database API](https://docs.frappe.io/framework/user/en/api/database)
 
 ## 🎯 Chapter Summary
 

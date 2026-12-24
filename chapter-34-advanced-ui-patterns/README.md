@@ -297,7 +297,7 @@ This is why custom buttons added in `refresh` are recreated on every refresh —
 
 ## 34.7 Awesomplete
 
-Frappe uses [Awesomplete](https://leaverou.github.io/awesomplete/), a small autocomplete library, for Link fields, Autocomplete fields, Table MultiSelect fields and the search bar.
+Frappe uses [Awesomplete](https://github.com/nudeui/awesomplete), a small autocomplete library, for Link fields, Autocomplete fields, Table MultiSelect fields and the search bar.
 
 The Link control creates it like this (abridged from `frappe/public/js/frappe/form/controls/link.js`); the list starts empty and is filled with the results of a server search as the user types:
 

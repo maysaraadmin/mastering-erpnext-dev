@@ -785,9 +785,9 @@ Add a "Close Request" button for saved documents that opens a dialog asking for 
 
 ## 📖 Further Reading
 
-- [Frappe Client API](https://frappeframework.com/docs/user/en/api/client)
+- [Form Scripts](https://docs.frappe.io/framework/user/en/api/form)
 - [JavaScript Best Practices](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide)
-- [Frappe UI Framework](https://frappeframework.com/docs/user/en/ui)
+- [Controls](https://docs.frappe.io/framework/user/en/api/controls)
 
 ## 🎯 Chapter Summary
 

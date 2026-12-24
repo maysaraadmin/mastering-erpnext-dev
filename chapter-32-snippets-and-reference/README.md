@@ -507,7 +507,7 @@ POST /api/method/run_doc_method
 # Generate API keys in UI: User → Settings tab → API Access → Generate Keys
 
 # Use in requests
-curl -X GET "https://site.com/api/resource/Customer" \
+curl -X GET "https://erp.example.com/api/resource/Customer" \
   -H "Authorization: token api_key:api_secret"
 ```
 
@@ -515,7 +515,7 @@ curl -X GET "https://site.com/api/resource/Customer" \
 import requests
 
 headers = {"Authorization": "token api_key:api_secret"}
-response = requests.get("https://site.com/api/resource/Customer", headers=headers)
+response = requests.get("https://erp.example.com/api/resource/Customer", headers=headers)
 data = response.json()
 ```
 

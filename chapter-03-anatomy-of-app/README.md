@@ -902,9 +902,9 @@ Write a patch that adds the field, register it under `[post_model_sync]` in `pat
 
 ## 📖 Further Reading
 
-- [Frappe App Development Guide](https://frappeframework.com/docs/user/en/development/app-development)
-- [Hooks Reference](https://frappeframework.com/docs/user/en/development/hooks)
-- [Patch System Documentation](https://frappeframework.com/docs/user/en/development/patch-system)
+- [Apps](https://docs.frappe.io/framework/user/en/basics/apps)
+- [Hooks Reference](https://docs.frappe.io/framework/user/en/python-api/hooks)
+- [Database Migrations](https://docs.frappe.io/framework/user/en/database-migrations)
 
 ## 🎯 Chapter Summary
 

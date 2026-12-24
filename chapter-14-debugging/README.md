@@ -509,9 +509,9 @@ Make failures of the external call produce one Error Log entry linked to the doc
 
 ## 📖 Further Reading
 
-- [Frappe Debugging Guide](https://frappeframework.com/docs/user/en/debugging)
-- [Frappe Logging](https://frappeframework.com/docs/user/en/logging)
-- [Frappe Profiling and Recorder](https://frappeframework.com/docs/user/en/profiling)
+- [Frappe Debugging Guide](https://docs.frappe.io/framework/user/en/debugging)
+- [Frappe Logging](https://docs.frappe.io/framework/user/en/logging)
+- [Frappe Profiling and Recorder](https://docs.frappe.io/framework/user/en/profiling)
 - [Chrome DevTools Documentation](https://developer.chrome.com/docs/devtools)
 - [Python Logging](https://docs.python.org/3/library/logging.html)
 

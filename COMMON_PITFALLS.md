@@ -313,5 +313,5 @@ def get_user_data(user_email):
 
 ## 📚 Additional Resources
 
-- [Frappe Framework Documentation](https://frappeframework.com/docs)
+- [Frappe Framework Documentation](https://docs.frappe.io/framework)
 - [ERPNext Community Forum](https://discuss.frappe.io)

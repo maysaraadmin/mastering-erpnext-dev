@@ -221,7 +221,7 @@ bench --site your-site.local add-system-manager your@email.com
 
 ## Resources
 
-- **Official Docs:** https://frappeframework.com/docs
+- **Official Docs:** https://docs.frappe.io/framework
 - **Community Forum:** https://discuss.frappe.io
 - **GitHub:** https://github.com/frappe
 - **Book Repository:** https://github.com/maysaraadmin/mastering-erpnext-dev

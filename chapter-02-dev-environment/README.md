@@ -784,9 +784,9 @@ tail -n 100 logs/worker.error.log
 
 ## 📖 Further Reading
 
-- [Bench Documentation](https://frappeframework.com/docs/user/en/bench)
-- [Development Setup Guide](https://frappeframework.com/docs/user/en/development/setup)
-- [VS Code for Frappe Development](https://frappeframework.com/docs/user/en/development/vscode-setup)
+- [Bench Documentation](https://docs.frappe.io/framework/user/en/bench)
+- [Installation](https://docs.frappe.io/framework/user/en/installation)
+- [Debugging](https://docs.frappe.io/framework/user/en/debugging)
 
 ## 🎯 Chapter Summary
 
