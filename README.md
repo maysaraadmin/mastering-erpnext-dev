@@ -4,6 +4,8 @@ A book, in Markdown, on building and customizing ERPNext with the Frappe Framewo
 
 The examples were checked by parsing and against the upstream source, but have not all been run on a live site. Treat them as working drafts and test before relying on them.
 
+Every chapter with exercises has a `SOLUTIONS.md` next to its `README.md`, linked from the exercises.
+
 ## Contents
 
 ### Part 1: Foundations

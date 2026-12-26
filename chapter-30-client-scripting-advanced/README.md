@@ -870,6 +870,8 @@ The form now shows "Not Saved" after an upload and the user saves once. This pat
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 30.1 — Confirmation that really blocks.**
 Starting state: a submittable DocType whose form script has `before_submit(frm) { return frappe.confirm("Sure?"); }`; the document is submitted whatever the user answers.
 Acceptance criteria:

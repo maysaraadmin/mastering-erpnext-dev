@@ -733,6 +733,8 @@ frappe.enqueue("myapp.tasks.send_report", queue="long")
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 2.1: Complete Bench Setup
 
 **Starting state:** a fresh Ubuntu 22.04 machine (or WSL) with nothing installed.

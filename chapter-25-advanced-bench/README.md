@@ -525,6 +525,8 @@ bench version                  # Show versions
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 25.1 — Read the Procfile.**
 Starting state: a development bench started with `bench start`.
 Acceptance criteria:

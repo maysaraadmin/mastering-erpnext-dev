@@ -476,6 +476,8 @@ Remember that `frappe.get_all` and `frappe.get_doc` do **not** check permissions
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 14.1: Developer Mode and SQL Debugging
 
 **Start from:** a development site with ERPNext and at least 100 Sales Orders.

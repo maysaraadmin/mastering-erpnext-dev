@@ -197,6 +197,8 @@ Load testing and security scanning are separate activities with their own tools,
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a custom DocType in your app with one `frappe.throw` in `validate`, and no tests. **Task:** write a `FrappeTestCase` with one passing-path and one failing-path test. **Done when:** `bench --site test_site run-tests --doctype "<Your DocType>"` reports 2 tests, 0 failures, and deleting the `frappe.throw` makes exactly one of them fail.
 2. **Starting state:** a function in your app that calls an external HTTP API with `requests`. **Task:** test it without network access. **Done when:** the test passes with the network disconnected and asserts on the payload that would have been sent.
 3. **Starting state:** the test from exercise 1. **Task:** add a permission test using `self.set_user`. **Done when:** the test proves that a user without your app's role gets `frappe.PermissionError` (or `False` from `frappe.has_permission`) and a user with the role does not.

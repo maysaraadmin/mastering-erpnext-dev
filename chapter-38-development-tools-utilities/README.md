@@ -98,6 +98,8 @@ def document_summary(doctype: str, name: str):
 
 ## Exercises
 
-1. **Starting state:** a site with ERPNext and a user who has only the Sales User role. **Task:** find out why that user cannot cancel a Sales Order, without logging in as them. **Done when:** you can name the missing permission rule, using the Permission Inspector (v15) or `frappe.has_permission` in the console (v14).
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
+1. **Starting state:** a site with ERPNext and a user who has only the Accounts User role. **Task:** find out why that user cannot cancel a Sales Order, without logging in as them. **Done when:** you can name the missing permission rule, using the Permission Inspector (v15) or `frappe.has_permission` in the console (v14).
 2. **Starting state:** any list view that feels slow. **Task:** record it with the Recorder. **Done when:** you can name the slowest query, the Python function that issued it, and whether it used an index.
 3. **Starting state:** the `document_summary` function above in your own app. **Task:** call it as a user without System Manager, then as one with it. **Done when:** the first call returns HTTP 403 and the second returns the summary.

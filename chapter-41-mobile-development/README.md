@@ -218,6 +218,8 @@ Keep the offline scope small. Every DocType you allow offline edits on adds conf
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a site with ERPNext and a user with the Sales User role and an API key pair. **Task:** with `curl` or the client above, list the user's five most recent Sales Orders with customer and grand total. **Done when:** the request returns HTTP 200 with those fields, and the same request with a wrong secret returns HTTP 401.
 2. **Starting state:** the `my_open_orders` method above in your app. **Task:** call it as two users with different User Permissions on Company. **Done when:** each user receives only their own company's orders without any change to the method.
 3. **Starting state:** a custom DocType `Site Visit` with a unique `client_id` field. **Task:** write a whitelisted `submit_visit` method that is idempotent on `client_id`. **Done when:** calling it twice with the same payload creates exactly one document and both calls return its name.

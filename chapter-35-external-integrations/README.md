@@ -388,6 +388,8 @@ yarn dev  # Runs on port 8080, proxies API to Frappe on 8000
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a site with ERPNext and a public request-inspection URL (or a second local site reached through ngrok). **Task:** configure a Webhook that fires when a Sales Order is submitted, with a JSON body and *Enable Security* on. **Done when:** the receiver shows the request with the `X-Frappe-Webhook-Signature` header, a Webhook Request Log entry exists, and a short script of yours recomputes the same signature from the received body and the secret.
 2. **Starting state:** the `receive` endpoint from 35.3 installed in a custom app. **Task:** call it with `curl` three ways: correctly signed, with one byte of the body changed, and correctly signed twice with the same `id`. **Done when:** the responses are accepted, HTTP 401, and accepted then duplicate, and exactly one Integration Request exists.
 3. **Starting state:** a DocType with an address field and the geocoding job from 35.1. **Task:** make the external call fail (wrong URL or no network). **Done when:** saving the document still succeeds, an Error Log entry is created by the job, and the coordinates are filled after you fix the URL and save again.

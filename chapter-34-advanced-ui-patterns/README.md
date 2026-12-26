@@ -494,6 +494,8 @@ This is tidiness, not security: whatever the server sent is still visible in the
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a custom submittable DocType with a `status` Select field. **Task:** add a "Reopen" button that appears only on cancelled documents and calls a whitelisted method. **Done when:** the button works for a user with write permission, and calling the method from the browser console as a user *without* write permission returns a permission error.
 2. **Starting state:** the same DocType with a Currency field `amount`. **Task:** make `amount` visible to everyone but editable only by one role, without any client script. **Done when:** a user without that role sees the field read-only in the form *and* a `PUT /api/resource/...` request from that user that changes `amount` leaves the value unchanged.
 3. **Starting state:** a DocType with Quick Entry enabled and one optional field you want in the dialog. **Task:** show the field in the Quick Entry dialog in two ways: with the **Allow in Quick Entry** checkbox, then (after unticking it) with a `QuickEntryForm` subclass. **Done when:** both versions create a document with the field filled, and you can state when you would need the subclass.

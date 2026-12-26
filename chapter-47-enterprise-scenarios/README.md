@@ -85,6 +85,8 @@ By the end of this chapter you will be able to:
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** the description of Scenario 3. **Task:** write a one-page design for onboarding a new customer. **Done when:** it lists every `bench` command (or Helm job) involved, where the customer's settings live, and how you would restore that one customer from backup without touching the others.
 2. **Starting state:** a test site with ERPNext. **Task:** turn on Track Changes for one custom DocType, change a document twice, and find the evidence. **Done when:** you can show the two Version records and say which user made each change.
 3. **Starting state:** the description of Scenario 4. **Task:** list three measurements you would take before changing any configuration. **Done when:** each measurement names the tool that produces it (for example the Recorder, the RQ Job list, the MariaDB slow query log).

@@ -140,6 +140,8 @@ It is light enough for production and gives you the data to answer "what is slow
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a development bench and a `validate` method in your own DocType. **Task:** stop inside `validate` when saving from the browser and inspect `self.as_dict()`. **Done when:** you get a `(Pdb)` prompt for a browser save and can print a field value.
 2. **Starting state:** a Script Report or list view with at least a few hundred rows. **Task:** record one load with the Recorder. **Done when:** you can state the number of queries, the slowest one, and whether any query was flagged as a duplicate.
 3. **Starting state:** a function enqueued with `frappe.enqueue` that raises an exception. **Task:** find the failure without looking at the terminal. **Done when:** you can show the failed RQ Job and its traceback in Desk, and then reproduce it under `pdb` using `now=True`.

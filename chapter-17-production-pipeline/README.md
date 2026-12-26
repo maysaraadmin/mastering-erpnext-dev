@@ -414,6 +414,8 @@ are done, and do not use it with real customer data.
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 17.1: Production Environment Setup
 
 Bring a bench into production mode with TLS.

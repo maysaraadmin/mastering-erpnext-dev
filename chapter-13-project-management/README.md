@@ -290,6 +290,8 @@ Notes:
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 13.1: Parallel Tasks
 
 Extend `create_project` so a task can name its predecessors instead of always depending on the previous one.

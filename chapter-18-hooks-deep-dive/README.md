@@ -567,6 +567,8 @@ The most important hook types:
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 18.1 — Trace the lifecycle.**
 Starting state: a custom app with an empty `events.py` and a submittable DocType of your own.
 Acceptance criteria:

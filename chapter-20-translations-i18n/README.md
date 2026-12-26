@@ -305,6 +305,8 @@ Frappe's i18n system is simple by design:
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 20.1 — Translate a form.**
 Starting state: an app with one DocType whose controller and client script contain three hard-coded English messages and no `translations/` folder.
 Acceptance criteria:

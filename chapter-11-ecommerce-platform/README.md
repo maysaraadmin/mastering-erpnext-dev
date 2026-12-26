@@ -423,6 +423,8 @@ Jinja portal templates do **not** escape values: autoescaping is off in Frappe. 
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 11.1: Catalog Search
 
 Add an optional `search` argument to `get_catalog` that matches `web_item_name`.

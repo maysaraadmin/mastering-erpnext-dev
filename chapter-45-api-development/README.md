@@ -496,7 +496,8 @@ def get_dashboard_stats():
     frappe.only_for("Sales Manager")
 
     cache_key = "sales_dashboard_stats"
-    cached = frappe.cache().get_value(cache_key)
+    # expires=True: do not remember a miss for the rest of this request or console session
+    cached = frappe.cache().get_value(cache_key, expires=True)
     if cached:
         return cached
 
@@ -544,6 +545,8 @@ def request_password_reset(email):
 When the limit is exceeded, the decorator raises `frappe.RateLimitExceededError` and the client receives HTTP `429`.
 
 ## 🛠️ Practical Exercises
+
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
 
 ### Exercise 45.1: Build a Complete API Endpoint
 

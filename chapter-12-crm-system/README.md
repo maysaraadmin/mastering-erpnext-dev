@@ -298,6 +298,8 @@ reports; check them before building your own.
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 12.1: Harden the Capture Endpoint
 
 Add a honeypot field to `capture_lead`: a `website` argument that real users leave empty.

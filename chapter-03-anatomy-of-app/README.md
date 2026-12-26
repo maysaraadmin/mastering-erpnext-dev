@@ -859,6 +859,8 @@ If the module rename affects an **existing production site** (not a fresh instal
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 3.1: Create a Complete App Structure
 
 **Starting state:** a bench with a site `dev.local` in developer mode and no custom app.

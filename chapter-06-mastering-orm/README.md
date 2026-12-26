@@ -720,6 +720,8 @@ frappe.db.describe("Customer")
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 6.1: ORM Methods Comparison
 
 **Starting state:** a development site with ERPNext, a user who has the Sales User role and a User Permission restricting them to one Territory, and `orm_examples.py` copied into your app.

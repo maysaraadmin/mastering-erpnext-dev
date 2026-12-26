@@ -387,6 +387,8 @@ frappe.permissions.get_doctypes_with_read()
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 9.1: Create Role-Based Permission System
 
 Create a complete permission system for an asset management app:
@@ -395,7 +397,7 @@ Create a complete permission system for an asset management app:
 3. Set up field-level restrictions
 4. Implement row-level access control
 
-**Starting state:** a site with the Asset Management project app installed, the `Tracked Asset` permissions from `permission_rules/asset_permissions.json`, and two test users — one with `Asset Manager`, one with only `Asset User`.
+**Starting state:** a site with the Asset Management project app installed, the `Tracked Asset` permissions from `permission_rules/asset_permissions.json`, and two test users — one with `Asset Manager`, one with only `Asset User`. `purchase_amount` is mandatory; decide what that means for a user who may not write it.
 **Done when:** the Asset User can create an asset and edit their own, but gets a permission error opening an asset created by the manager; `purchase_amount` is on permlevel 1 and is missing from `/api/resource/Tracked Asset/<name>` for the Asset User; the manager still sees and edits everything.
 
 ### Exercise 9.2: Implement Match Conditions
@@ -411,12 +413,12 @@ Create dynamic match conditions for:
 ### Exercise 9.3: Optimize Permission Queries
 
 Measure and improve a permission-filtered list:
-1. Add a database index for the field used in the condition
+1. Add a database index for each field used in the condition
 2. Analyze the list query with `EXPLAIN`
 3. Remove per-row lookups from the hook
 
-**Starting state:** the hooks from Exercise 9.2 and at least 10,000 `Tracked Asset` rows (generate them in `bench console`); `custodian` has no index.
-**Done when:** you can show the `EXPLAIN` output for the List View query before and after (full scan → index on `custodian`), and the hook runs a fixed number of queries regardless of how many rows are listed.
+**Starting state:** the hooks from Exercise 9.2 and at least 10,000 `Tracked Asset` rows (generate them in `bench console`); `custodian` and `owner` have no index.
+**Done when:** you can show the `EXPLAIN` output for the List View query before and after (full scan → `index_merge` over `owner` and `custodian`), and the hook runs a fixed number of queries regardless of how many rows are listed.
 
 ## 🤔 Thought Questions
 

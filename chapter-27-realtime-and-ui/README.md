@@ -576,6 +576,8 @@ Comments are stored in the `Comment` DocType. The parent document's `_comments` 
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 27.1 — Targeted realtime.**
 Starting state: a DocType of your own and two logged-in users in two browsers; no realtime code.
 Acceptance criteria:

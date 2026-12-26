@@ -259,6 +259,8 @@ When a migration or update fails, read the first traceback, fix that cause and r
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a clean Ubuntu 22.04 machine, WSL2 distribution or dev container. **Task:** install a v15 bench with ERPNext. **Done when:** you can log in at port 8000, `bench version` lists `frappe` and `erpnext` both on `version-15`, and `wkhtmltopdf --version` says "with patched qt" (native install only).
 2. **Starting state:** the bench from exercise 1. **Task:** create an app with `bench new-app`, install it on your site and add one DocType with developer mode on. **Done when:** the DocType's JSON file appears under `apps/<your_app>/` in `git status`.
 3. **Starting state:** a server or VM with the bench from exercise 1 and a DNS name (or a hosts-file entry) pointing at it. **Task:** switch it to production mode. **Done when:** the site answers on port 80 after a reboot without anyone running `bench start`.

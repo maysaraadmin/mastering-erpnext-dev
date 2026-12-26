@@ -617,6 +617,8 @@ for hook in frappe.get_hooks("extend_bootinfo"):
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 8.1: Customer Welcome Hook
 
 **Start from:** a custom app installed on a site with ERPNext, with an empty `your_app/events.py`.

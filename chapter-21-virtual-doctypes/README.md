@@ -456,6 +456,8 @@ Virtual Fields let you add computed, derived, or fetched values to any DocType w
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 21.1 — Make the list view honest.**
 Starting state: the `ProductCatalog` controller from §21.3, where typing in the list view's filter or changing the sort order has no effect.
 Acceptance criteria:

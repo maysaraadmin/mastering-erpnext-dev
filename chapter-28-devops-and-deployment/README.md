@@ -829,6 +829,8 @@ Compute it over the raw bytes received, before any JSON parsing.
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 28.1 — Move a site.**
 Starting state: site A with at least one Email Account (or any document with a `Password` field) and one private file; an empty site B on another bench or in Docker.
 Acceptance criteria:

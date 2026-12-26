@@ -305,6 +305,8 @@ JavaScript can be patched the same way (replacing a class or function on the `fr
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 24.1 — Find the hook.**
 Starting state: three requirements — (a) block saving a Customer without a tax ID, (b) change what a standard whitelisted method returns, (c) add a method to the Sales Invoice controller that a print format can call.
 Acceptance criteria:
