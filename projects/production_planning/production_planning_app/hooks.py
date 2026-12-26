@@ -35,3 +35,6 @@ scheduler_events = {
 permission_query_conditions = {
 	"Production Schedule": "production_planning_app.production_planning.doctype.production_schedule.production_schedule.get_permission_query_conditions"
 }
+has_permission = {
+	"Production Schedule": "production_planning_app.production_planning.doctype.production_schedule.production_schedule.has_permission"
+}

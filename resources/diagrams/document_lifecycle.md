@@ -126,5 +126,5 @@ call `frappe.db.commit()` inside a hook.
 ## Debugging
 
 - `doc.get_doc_before_save()` returns the previous version in `validate` and `on_update`; `doc.has_value_changed("field")` compares against it.
-- To see which hooks fire, add `frappe.logger().info(...)` lines or set a breakpoint (Chapter 14).
+- To see which hooks fire, add `frappe.logger().error(...)` lines (`info` lines are dropped at the default log level) or set a breakpoint (Chapter 14).
 - The **Recorder** (Chapter 16) shows the SQL each save produces.

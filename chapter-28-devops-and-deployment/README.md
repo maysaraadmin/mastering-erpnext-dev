@@ -300,7 +300,9 @@ services:
     <<: *app
     restart: on-failure
     entrypoint: ["bash", "-c"]
+    # The volume is filled from the image only once, so refresh apps.txt for newer images
     command: >
+      ls -1 apps > sites/apps.txt;
       bench set-config -g db_host db;
       bench set-config -gp db_port 3306;
       bench set-config -g redis_cache "redis://redis-cache:6379";
@@ -396,7 +398,7 @@ What to notice:
 
 - **Every Frappe process is present**: web, Socket.IO, two workers covering all three queues, and the scheduler. Leave one out and that part of the system silently stops — no `long` worker means long jobs queue forever; no scheduler means no scheduled jobs or email.
 - **Only `frontend` publishes a port.** The database, Redis and Gunicorn are reachable only inside the Compose network.
-- **All app containers share the `sites` volume** (site config, uploaded files, built assets). Do not bind-mount an empty host directory over `sites` or `apps`: it would hide what the image contains.
+- **All app containers share the `sites` volume** (site config and uploaded files; the built assets in `sites/assets` come from each container's image). Do not bind-mount an empty host directory over `sites` or `apps`: it would hide what the image contains.
 - **MariaDB is started with utf8mb4**, which Frappe requires.
 - **The queue Redis must never evict keys.** If you set `maxmemory` on Redis, use an eviction policy such as `allkeys-lru` only on `redis-cache`. Evicting from `redis-queue` deletes queued jobs.
 - **No password appears in the file.** `${DB_PASSWORD:?...}` makes Compose refuse to start if `.env` does not define it.
@@ -652,13 +654,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
       - uses: actions/setup-node@v4
         with:
           node-version: 18
 
       - name: Install bench and create a bench
         run: |
+          sudo apt-get update && sudo apt-get install -y mariadb-client
+          printf '[client]\nskip-ssl\n' > ~/.my.cnf   # newer clients insist on TLS, the service has none
           pip install frappe-bench
           bench init --skip-redis-config-generation --skip-assets --frappe-branch version-15 ~/frappe-bench
           mysql --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"

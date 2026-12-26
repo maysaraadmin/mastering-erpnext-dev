@@ -36,11 +36,13 @@ def run(csv_path=None):
 		_validate_columns(reader.fieldnames or [])
 
 		for i, row in enumerate(reader, start=2):  # row 1 = header
+			frappe.db.savepoint('import_row')
 			try:
 				_import_row(row, results)
 			except Exception as exc:
 				results['errors'].append({'row': i, 'error': str(exc), 'data': dict(row)})
-				frappe.db.rollback()
+				# Undo this row only; a full rollback would drop the good rows of the batch
+				frappe.db.rollback(save_point='import_row')
 
 			# Commit in batches to preserve progress
 			if (i - 1) % BATCH_SIZE == 0:

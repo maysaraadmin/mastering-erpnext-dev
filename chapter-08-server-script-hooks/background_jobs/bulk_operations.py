@@ -50,15 +50,13 @@ def _bulk_update_prices(price_list, percentage_change):
 
 		updated_count = 0
 
+		# One transaction on purpose. A percentage change is not repeatable: with a commit
+		# per batch, a job that fails halfway and is run again would change prices twice.
 		for item in items:
 			new_rate = item.price_list_rate * (1 + percentage_change / 100)
 
 			frappe.db.set_value('Item Price', item.name, 'price_list_rate', new_rate)
 			updated_count += 1
-
-			# Commit every 100 records
-			if updated_count % 100 == 0:
-				frappe.db.commit()
 
 		frappe.db.commit()
 
@@ -74,6 +72,8 @@ def _bulk_update_prices(price_list, percentage_change):
 
 		frappe.publish_realtime(
 			'bulk_update_failed',
-			{'message': _('Price update failed. Check error log.')},
+			{'message': _('Price update failed, no price was changed. Check error log.')},
 			user=user
 		)
+		frappe.db.commit()  # keep the Error Log entry; the worker rolls back when we re-raise
+		raise  # otherwise the job would be marked as finished

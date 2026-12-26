@@ -12,7 +12,7 @@ By the end of this chapter, you will master:
 
 ## 📚 Chapter Topics
 
-### 9.1 Report Types and File Structure
+### 46.1 Report Types and File Structure
 
 | Type | Language | Use Case | Files |
 |------|----------|----------|-------|
@@ -39,7 +39,7 @@ apps/your_app/your_app/your_module/report/your_report_name/
 4. Add the roles that may run the report in the Roles table
 5. Save — Frappe creates the folder with boilerplate `.py` and `.js` files
 
-### 9.2 Script Reports
+### 46.2 Script Reports
 
 #### Minimal Working Example
 
@@ -118,38 +118,49 @@ frappe.query_reports["Your Report"] = {
 
 #### What `execute()` Returns: Chart and Summary
 
-`execute()` returns up to five values, in this order: `columns, data, message, chart, report_summary`. Only the first two are required.
+`execute()` returns up to six values, in this order: `columns, data, message, chart, report_summary, skip_total_row`. Only the first two are required.
 
 ```python
 def execute(filters=None):
     filters = frappe._dict(filters or {})
     columns = get_columns()
     data = get_data(filters)
-    return columns, data, None, get_chart(data), get_summary(data)
+    return columns, data, None, get_chart(filters), get_summary(filters)
 
-def get_chart(data):
+def get_chart(filters):
     # Report charts use the frappe-charts format
-    totals = {}
-    for row in data:
-        totals[row.customer] = totals.get(row.customer, 0) + row.grand_total
-    top = sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:10]
+    top = frappe.db.sql(f"""
+        SELECT customer, SUM(grand_total) AS total
+        FROM `tabSales Order`
+        WHERE docstatus = 1 {build_conditions(filters)}
+        GROUP BY customer
+        ORDER BY total DESC
+        LIMIT 10
+    """, filters, as_dict=True)
     return {
         "data": {
-            "labels": [customer for customer, _total in top],
-            "datasets": [{"name": _("Order Value"), "values": [total for _customer, total in top]}],
+            "labels": [row.customer for row in top],
+            "datasets": [{"name": _("Order Value"), "values": [row.total for row in top]}],
         },
         "type": "bar",
     }
 
-def get_summary(data):
+def get_summary(filters):
+    totals = frappe.db.sql(f"""
+        SELECT COUNT(*) AS orders, SUM(grand_total) AS value
+        FROM `tabSales Order`
+        WHERE docstatus = 1 {build_conditions(filters)}
+    """, filters, as_dict=True)[0]
     return [
-        {"label": _("Orders"), "value": len(data), "datatype": "Int"},
-        {"label": _("Order Value"), "value": sum(row.grand_total for row in data),
+        {"label": _("Orders"), "value": totals.orders, "datatype": "Int"},
+        {"label": _("Order Value"), "value": totals.value or 0,
          "datatype": "Currency", "indicator": "Green"},
     ]
 ```
 
-To append a totals row, tick **Add Total Row** on the Report record; no code is needed.
+The chart and the summary run their own queries on purpose. `get_data` stops at 10,000 rows, so totals added up from its rows would be wrong, without any warning, as soon as there are more orders than that. (If orders are in several currencies, use `base_grand_total`.)
+
+To append a totals row, tick **Add Total Row** on the Report record; no code is needed. It adds up the rows shown, so it has the same limit.
 
 #### Column Formats
 
@@ -271,7 +282,7 @@ frappe.query_reports["Your Report"] = {
 };
 ```
 
-### 9.3 Query Reports
+### 46.3 Query Reports
 
 Select "Query Report" as Report Type and enter the SQL in the "Query" field. Filters are declared in the `.js` file exactly as for Script Reports:
 
@@ -303,7 +314,7 @@ Rules for Query Report SQL:
 - Qualify every column with its table alias once you join (`i.name`, not `name`); both `tabItem` and `tabBin` have `name` and `stock_uom`.
 - Only read-only statements are accepted.
 
-### 9.4 Report Performance
+### 46.4 Report Performance
 
 #### Why Reports Crash or Consume 100% RAM
 
@@ -330,12 +341,14 @@ def execute(filters=None):
     data = frappe.db.sql(f"""
         SELECT name, customer, transaction_date, grand_total, status
         FROM `tabSales Order`
-        WHERE {conditions}
+        WHERE docstatus = 1 AND {conditions}
         ORDER BY transaction_date DESC
         LIMIT 10000
     """, filters, as_dict=True)
 
-    return get_columns(), data
+    # Never cut a report short silently
+    message = _("Only the latest 10,000 orders are shown.") if len(data) == 10000 else None
+    return get_columns(), data, message
 ```
 
 #### Fix 2: Eliminate N+1 with a JOIN
@@ -478,7 +491,7 @@ For a single field on your own DocType, set `search_index: 1` on the field inste
 | Report > 15 seconds | Enable Prepared Report |
 | > 100k rows | Use Prepared Report + export |
 
-### 9.5 Prepared Reports — For Heavy Operations
+### 46.5 Prepared Reports — For Heavy Operations
 
 A Prepared Report runs the same `execute()` function in a background job and stores the result, so the web request never times out.
 
@@ -501,7 +514,7 @@ In v15 the Report record also has a "Timeout (In Seconds)" field; when it is emp
 
 **When to use:** the report takes more than 15 seconds, processes 100k+ rows, or is run frequently with the same filters.
 
-### 9.6 Printing a Script Report
+### 46.6 Printing a Script Report
 
 Create a `.html` file matching the report name in the same directory. It is rendered in the browser with Frappe's JavaScript microtemplate engine (John Resig's MicroTemplate), **not** Jinja2 — the code between `{% %}` is JavaScript:
 
@@ -522,13 +535,17 @@ Create a `.html` file matching the report name in the same directory. It is rend
         {% for (let row of data) { %}
         <tr>
             {% for (let col of columns) { %}
-            <td>{%= row[col.fieldname] == null ? "" : row[col.fieldname] %}</td>
+            <td>{%= col.fieldtype && col.fieldtype !== "Data"
+                ? frappe.format(row[col.fieldname], col, null, row)
+                : frappe.utils.escape_html(row[col.fieldname] ?? "") %}</td>
             {% } %}
         </tr>
         {% } %}
     </tbody>
 </table>
 ```
+
+`{%= %}` inserts raw HTML. `frappe.format` formats dates, amounts and links; plain text must be escaped, as above.
 
 The template receives `title`, `filters`, `data`, `columns`, `report` and `print_settings`. Jinja2 is only used for server-side templates (Print Formats, Email Templates, Web Pages).
 

@@ -222,7 +222,11 @@ function create_payment_entry(frm, values) {
 		},
 		callback: function(r) {
 			if (r.message) {
-				r.message.remarks = values.remarks;
+				if (values.remarks) {
+					// Without custom_remarks, Payment Entry overwrites remarks when it is saved
+					r.message.custom_remarks = 1;
+					r.message.remarks = values.remarks;
+				}
 				let doc = frappe.model.sync(r.message)[0];
 				frappe.set_route('Form', doc.doctype, doc.name);
 			}

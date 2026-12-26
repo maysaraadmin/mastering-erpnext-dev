@@ -206,7 +206,10 @@ def handle_payment_received(log_name: str):
         # ... create or update documents from the payload here ...
         log.handle_success({"processed": payload["id"]})
     except Exception:
-        log.handle_failure({"error": frappe.get_traceback()})
+        error = frappe.get_traceback()
+        frappe.db.rollback()  # undo the half-finished work
+        log.handle_failure({"error": error})
+        frappe.db.commit()  # the worker rolls back after an exception; keep the Failed status
         raise
 ```
 
@@ -274,10 +277,13 @@ def push_invoice(invoice_name: str, payload: dict):
         response.raise_for_status()
     except requests.RequestException as e:
         log.handle_failure({"error": str(e)})
+        frappe.db.commit()  # raising rolls back; without this the log would stay "Queued"
         raise
     log.handle_success(response.json())
     return response.json()
 ```
+
+Run `push_invoice` in a background job (`frappe.enqueue(..., enqueue_after_commit=True)`), never inside a document event: `create_request_log` and the code above commit, which would make a half-finished save permanent.
 
 Do not pass secrets (an `Authorization` header, tokens in the payload) to `create_request_log`: the log is readable by anyone with access to Integration Request.
 

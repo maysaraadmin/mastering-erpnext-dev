@@ -99,7 +99,15 @@
     font-size: 12px;
 }
 
-/* Print-specific styles */
+/* PDF margins: Frappe reads them from this selector, not from @page */
+.print-format {
+    margin-top: 10mm;
+    margin-right: 10mm;
+    margin-bottom: 10mm;
+    margin-left: 10mm;
+}
+
+/* Print-specific styles (browser printing) */
 @media print {
     .invoice-container {
         padding: 0;

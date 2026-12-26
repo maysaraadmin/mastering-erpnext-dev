@@ -137,7 +137,7 @@ The order below is taken from `frappe/model/document.py` (`insert`, `run_before_
 | Submit (`doc.submit()`) | `before_validate` → `validate` → `before_submit` → *row written, docstatus = 1* → `on_update` → `on_submit` → `on_change` |
 | Cancel (`doc.cancel()`) | `before_cancel` → *row written, docstatus = 2* → `on_cancel` → `on_change` |
 | Update after submit | `before_update_after_submit` → *row written* → `on_update_after_submit` → `on_change` |
-| Delete (`frappe.delete_doc`) | `on_trash` → *row deleted* → `after_delete` |
+| Delete (`frappe.delete_doc`) | `on_trash` → `on_change` → *link check* → *row deleted* → `after_delete` |
 
 Everything in one action runs in a single database transaction: an exception raised in any event (for example by `frappe.throw`) rolls the whole action back.
 
@@ -361,12 +361,13 @@ def update_prices(price_list, percentage_change):
         fields=["name", "price_list_rate"],
     )
 
+    # One transaction on purpose. A percentage change is not repeatable: with a commit per
+    # batch, a job that fails halfway and is run again would raise the first prices twice.
     for i, price in enumerate(prices, start=1):
         new_rate = price.price_list_rate * (1 + percentage_change / 100)
         frappe.db.set_value("Item Price", price.name, "price_list_rate", new_rate)
 
         if i % 100 == 0:
-            frappe.db.commit()  # keep transactions small in long jobs
             frappe.publish_progress(i * 100 / len(prices), title="Updating prices")
 ```
 
@@ -540,14 +541,18 @@ override_doctype_class = {
 ```python
 # your_app/overrides.py
 import frappe
+from frappe import _
 from frappe.core.doctype.user.user import User
 
 
 class CustomUser(User):
     def validate(self):
         super().validate()
+        # Administrator and Guest have @example.com addresses and must stay saveable
+        if self.name in frappe.STANDARD_USERS:
+            return
         if self.email and not self.email.endswith("@company.com"):
-            frappe.throw("Only company email addresses are allowed.")
+            frappe.throw(_("Only company email addresses are allowed."))
 ```
 
 **UI and asset hooks**

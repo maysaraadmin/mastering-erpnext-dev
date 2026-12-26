@@ -149,7 +149,6 @@ For one-off automation a plain shell script around existing commands is often en
 
 ```bash
 # Create custom bench script
-# Create custom bench script
 cat > custom_bench.sh << 'EOF'
 #!/bin/bash
 # Custom bench operations
@@ -436,7 +435,7 @@ After editing any Python file locally, sync it into the container and restart wo
 
 ```bash
 # Sync one app
-docker cp projects/asset_management/asset_management_app/. \
+docker cp projects/asset_management/. \
     backend:/home/frappe/frappe-bench/apps/asset_management_app/
 
 # Restart the container to pick up changes (there is no supervisor inside
@@ -534,8 +533,11 @@ sudo service mysql restart
 # 6. Install Redis
 sudo apt-get install redis-server
 
-# 7. Install wkhtmltopdf and other packages
-sudo apt-get install xvfb libfontconfig wkhtmltopdf
+# 7. Install wkhtmltopdf and other packages. Ubuntu's own wkhtmltopdf package lacks the
+#    patched Qt and drops headers and footers from PDFs, so use the upstream build.
+sudo apt-get install xvfb libfontconfig wget
+wget https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox_0.12.6.1-3.jammy_amd64.deb
+sudo apt-get install ./wkhtmltox_0.12.6.1-3.jammy_amd64.deb
 sudo apt-get install libmysqlclient-dev
 
 # 8. Install Node.js 18 via nvm, then yarn
@@ -558,7 +560,9 @@ cd frappe-bench
 bench new-site mysite.local
 bench --site mysite.local enable-scheduler
 bench --site mysite.local set-maintenance-mode off
-bench --site mysite.local set-config server_script_enabled true
+# Only if you need Server Scripts: they let System Managers run Python from the browser.
+# The key is read from common_site_config.json, so -g is required.
+bench set-config -g server_script_enabled true
 
 # 12. Enable developer mode (dev machines only)
 bench set-config -g developer_mode true
@@ -642,7 +646,7 @@ bench setup supervisor    # Supervisor config only
 bench setup redis         # Redis config
 bench doctor              # System health check
 bench version             # Show all versions
-bench update --app erpnext  # Update specific app
+bench update --apps erpnext # Update specific app
 ```
 
 **Configuration:**
@@ -659,7 +663,7 @@ bench show-config --format json
 bench start                    # Start everything
 bench clear-cache              # Fix stale data/UI
 bench migrate                  # After schema changes
-bench restart                  # After hooks.py changes
+# After hooks.py changes: stop and rerun `bench start` (`bench restart` is for production)
 
 # Troubleshooting
 bench doctor                   # Check system health
@@ -722,7 +726,7 @@ frappe.enqueue("myapp.tasks.send_report", queue="long")
 ```
 
 **Production vs Development:**
-- Dev: Werkzeug (single-threaded, auto-reload, debugger)
+- Dev: Werkzeug (one process, threaded, auto-reload, debugger)
 - Prod: Gunicorn (multi-process, no debugger)
 
 `bench setup production` writes the supervisor and nginx configuration for this. The number of Gunicorn workers comes from `gunicorn_workers` in `common_site_config.json`, which bench initialises to (2 × CPU cores) + 1.

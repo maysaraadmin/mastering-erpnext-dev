@@ -237,6 +237,8 @@ frappe.ui.form.on("Purchase Order", {
     // The chosen action is in frm.selected_workflow_action
     before_workflow_action: function(frm) {
         if (frm.doc.grand_total > 50000 && !frm.doc.custom_cfo_sign_off) {
+            // Frappe froze the page before this event, and throw() does not unfreeze it
+            frappe.dom.unfreeze();
             frappe.throw(__("CFO sign-off required for orders above 50,000"));
         }
     },
@@ -246,6 +248,12 @@ frappe.ui.form.on("Purchase Order", {
         frappe.show_alert({ message: __("Workflow action completed"), indicator: "blue" });
     },
 });
+```
+
+This check is only a convenience: a direct call to `apply_workflow` never runs it. Enforce the rule on the server as well, with a Condition on the transition:
+
+```python
+doc.grand_total <= 50000 or doc.custom_cfo_sign_off
 ```
 
 ---
@@ -283,7 +291,7 @@ Draft → [Submit for Review] → Under Review → [Request Changes] → Draft
 3. **Keep conditions simple** — they can only use the names listed in §19.5; put complex rules in the controller's `validate` or `before_submit`
 4. **Test with each role** — log in as each role and verify the correct buttons appear
 5. **Use Update Field** — maintain a user-friendly `status` field alongside `workflow_state`
-6. **Don't bypass `apply_workflow()`** — setting `workflow_state` directly skips validation, comments, and notifications
+6. **Don't bypass `apply_workflow()`** — writing `workflow_state` with `db_set` or `frappe.db.set_value` skips validation, comments and notifications; setting it and calling `save()` is validated but skips the workflow comment, the docstatus change, Update Field and the self-approval check
 
 ---
 

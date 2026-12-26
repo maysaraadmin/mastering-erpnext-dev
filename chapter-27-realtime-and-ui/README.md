@@ -21,9 +21,9 @@ Python publishes events to Redis. The Node.js SocketIO server subscribes to Redi
 | `user="jane@example.com"` | Only that user's browser sessions |
 | `doctype=..., docname=...` | Only clients that have this document open (the form subscribes automatically, and the subscription is permission-checked) |
 | `room="..."` | An explicit room |
-| *(none of these)* | Everyone connected to the site |
+| *(none of these)* | Every connected Desk (System) user; portal users and guests receive nothing |
 
-Always pass `user` or `doctype`/`docname` unless the message is genuinely for everybody. A site-wide event tells every logged-in user that something happened and exposes whatever you put in the message.
+Always pass `user` or `doctype`/`docname` unless the message is genuinely for everybody. A site-wide event tells every Desk user that something happened and exposes whatever you put in the message.
 
 ### Server-Side: Publishing Events
 
@@ -132,6 +132,7 @@ $(document).on("form-refresh", (e, frm) => {
 ```
 
 Handlers registered with `frappe.ui.form.on("Sales Order", {...})` are **added** to the ones already registered for that DocType; they do not replace them.
+
 ---
 
 ## Custom Buttons
@@ -359,8 +360,8 @@ doc.status == "Open" and doc.priority == "High"
 # List check
 doc.status in ["Open", "Pending", "In Progress"]
 
-# Child table check
-len(doc.items) > 0
+# Child table check (len() and sum() are not available here, and doc.items is a dict method)
+doc.get("items")
 ```
 
 ### Jinja Templates
@@ -549,11 +550,6 @@ comments = frappe.get_all(
     fields=["content", "comment_type", "comment_email", "creation"],
     order_by="creation desc"
 )
-
-# Get from cache (faster, last 100 only)
-import json
-doc = frappe.get_doc("Sales Order", "SO-0001")
-cached = json.loads(doc.get("_comments") or "[]")
 ```
 
 ### From Client Side
@@ -574,7 +570,7 @@ frappe.call({
 
 ### Storage
 
-Comments are stored in the `Comment` DocType. The parent document's `_comments` field caches the last 100 comments (first 100 chars each) for fast display. Real-time updates are pushed via Socket.IO.
+Comments are stored in the `Comment` DocType. The parent document's `_comments` column only holds the names of the last 100 comments, for the counter in the list view; read the text from `Comment`. Real-time updates are pushed via Socket.IO.
 
 ---
 

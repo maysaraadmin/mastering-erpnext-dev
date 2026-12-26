@@ -106,6 +106,8 @@ jobs:
             --mariadb-user-host-login-scope='%'
           bench --site test_site install-app erpnext "$APP_NAME"
           bench --site test_site set-config allow_tests true
+          # Runs the setup wizard so the site has a Company; without one, tests that need it are skipped.
+          bench --site test_site execute erpnext.setup.utils.before_tests
 
       - name: Run tests
         working-directory: /home/runner/frappe-bench

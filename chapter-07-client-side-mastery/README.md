@@ -172,6 +172,13 @@ frappe.ui.form.on("Sales Order Item", {
         calculate_total(frm);
     },
 
+    // Without this handler the amount goes stale when only the rate changes
+    rate: function(frm, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        frappe.model.set_value(cdt, cdn, "amount", (row.qty || 0) * (row.rate || 0));
+        calculate_total(frm);
+    },
+
     // Row add/remove events use the table's fieldname + "_add" / "_remove"
     items_add: function(frm, cdt, cdn) {
         // Set defaults for new rows

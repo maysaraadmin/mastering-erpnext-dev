@@ -72,15 +72,16 @@ def create_custom_roles():
 
 **Ship permissions in the DocType JSON**
 
-For a DocType your app owns, permission rules belong in the `permissions` list of the DocType's `.json` file (edit them in the DocType form in developer mode). `permission_rules/asset_permissions.json` shows that section for `Tracked Asset`:
+For a DocType your app owns, permission rules belong in the `permissions` list of the DocType's `.json` file (edit them in the DocType form in developer mode). `permission_rules/asset_permissions.json` shows that section for `Tracked Asset`. It is the variant this chapter builds on, not the one shipped in the project, where Asset User can only read:
 
 ```json
 {
   "doctype": "Tracked Asset",
   "permissions": [
     {"role": "Asset Manager", "permlevel": 0, "read": 1, "write": 1, "create": 1, "delete": 1,
-     "submit": 1, "cancel": 1, "amend": 1, "report": 1, "export": 1, "import": 1,
+     "submit": 1, "cancel": 1, "amend": 1, "report": 1, "export": 1,
      "print": 1, "email": 1, "share": 1},
+    {"role": "Asset User", "permlevel": 0, "read": 1, "report": 1, "print": 1, "email": 1},
     {"role": "Asset User", "permlevel": 0, "read": 1, "write": 1, "create": 1,
      "report": 1, "export": 1, "print": 1, "email": 1, "if_owner": 1}
   ]
@@ -90,6 +91,8 @@ For a DocType your app owns, permission rules belong in the `permissions` list o
 **"If Owner"**
 
 When `if_owner` is set on a rule, its rights apply only to documents where `doc.owner == user` — the user who **created** the document. It does not mean "own department" or "assigned to me". `create` is never owner-dependent (a new document has no owner yet).
+
+That is why Asset User has two rules above. The first lets the role read assets in general; the hooks in 9.5 then narrow that down to assets the user created or holds. With the `if_owner` rule alone a custodian could never open an asset someone else created, because hooks can only take rights away.
 
 **Changing permissions on an existing site**
 
@@ -321,49 +324,32 @@ has_permission = {
 
 **Permissions decision flowchart**
 
-This is the flow for permission-aware access (desk, REST API, `frappe.get_list`, `frappe.has_permission`). Administrator bypasses all checks.
+This is the flow for permission-aware access (desk, REST API, `frappe.get_list`, `frappe.has_permission`). Administrator bypasses all checks. Lists and single documents take different paths:
 
 ```
-  User requests access to Document D
-              │
-              ▼
-  ┌─────────────────────────────┐
-  │ Does user have a Role with  │
-  │ READ permission on DocType? │
-  └──────────┬──────────────────┘
-             │ No → ❌ DENIED
-             │ Yes
-             ▼
-  ┌─────────────────────────────────────┐
-  │ Is the DocType restricted by        │
-  │ permission_query_conditions hook?   │
-  └──────────┬──────────────────────────┘
-             │ Yes → apply SQL condition
-             │ No  → continue
-             ▼
-  ┌──────────────────────────────────────┐
-  │ Does the user have any User          │
-  │ Permission entries for this DocType  │
-  │ (directly or via a Link field)?      │
-  └──────────┬───────────────────────────┘
-             │ No  → ✅ ALLOWED (role permission sufficient)
-             │ Yes
-             ▼
-  ┌──────────────────────────────────────┐
-  │ Does Document D match at least one   │
-  │ of the user's User Permission values?│
-  └──────────┬───────────────────────────┘
-             │ No  → ❌ DENIED
-             │ Yes
-             ▼
-  ┌──────────────────────────────────────┐
-  │ Is the field permlevel accessible    │
-  │ for the user's role?                 │
-  └──────────┬───────────────────────────┘
-             │ No  → field hidden/read-only
-             │ Yes
-             ▼
-           ✅ ALLOWED
+        LIST (get_list, List View)              ONE DOCUMENT (open, save, submit, API)
+                   │                                          │
+                   ▼                                          ▼
+  Role with READ on the DocType?           Role with the right (read, write, ...)
+                   │                       on the DocType? With "If Owner": is the
+        No ────────┤                       user the owner?
+        │          │ Yes                                      │
+        │          ▼                              No ─────────┤
+        │   Add WHERE conditions:                 │           │ Yes
+        │   • "If Owner" rules                    │           ▼
+        │   • User Permissions                    │   Do the User Permissions match?
+        │   • permission_query_conditions         │   Does no has_permission hook
+        │          │                              │   return False?
+        │          ▼                              │           │
+        │   ✅ matching rows                       │◄── No ────┤
+        │   + rows shared with the user           │           │ Yes
+        ▼                                         ▼           ▼
+  Only documents shared              Shared with the user   ✅ ALLOWED
+  with the user (if any)             for this right?
+                                       Yes → ✅ ALLOWED
+                                       No  → ❌ DENIED
+
+  In both cases fields with a permlevel the user's roles do not cover are hidden or read-only.
 ```
 
 **Permission management tools**

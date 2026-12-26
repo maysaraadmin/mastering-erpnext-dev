@@ -120,7 +120,7 @@ import frappe
 from frappe.utils.pdf import get_pdf
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])  # it writes a File, and Frappe rolls GET requests back
 def generate_asset_pdf(asset_name: str) -> dict:
     """Render a Tracked Asset label to PDF and attach it to the record."""
     doc = frappe.get_doc("Tracked Asset", asset_name)
@@ -175,9 +175,7 @@ Register it with the `jinja` hook in your app's `hooks.py`. `filters` become `{{
 # your_app/hooks.py
 
 jinja = {
-    "methods": [
-        "your_app.utils.jinja_methods",
-    ],
+    # "methods": ["your_app.utils.jinja_methods"],
     "filters": [
         "your_app.utils.jinja_filters.english_to_arabic_numbers",
         "your_app.utils.text_filters",
@@ -185,6 +183,8 @@ jinja = {
     ],
 }
 ```
+
+Only list modules that exist. Frappe imports them whenever it renders a template, so one wrong path breaks every print format and web page on the site.
 
 Hooks are cached: run `bench --site your-site clear-cache` (or restart) after changing them.
 
@@ -457,7 +457,7 @@ class TestCustomJinjaFilters(FrappeTestCase):
 ### Template Design
 
 - **Lay out with tables or float columns** — wkhtmltopdf does not support CSS Grid or modern Flexbox
-- **Use print units** (`mm`, `pt`) and set the page size/margins on the Print Format or in `@page`
+- **Use print units** (`mm`, `pt`) and set page size and margins in a `.print-format { margin-top: 10mm; page-size: A4; }` rule; Frappe passes those to wkhtmltopdf and ignores `@page`
 - **Control pagination** with `page-break-inside: avoid` on rows and blocks that must stay together
 - **Escape free text** with `|e`; never mark user input as safe
 - **Format values with `get_formatted`** instead of hand-formatting numbers and dates

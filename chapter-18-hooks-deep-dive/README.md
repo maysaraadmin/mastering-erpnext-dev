@@ -168,11 +168,14 @@ def so_on_submit(doc, method):
     doc    — the Document instance
     method — the event name string, e.g. "on_submit"
     """
+    frappe.db.savepoint("so_on_submit")
     try:
         notify_warehouse_team(doc)
         create_delivery_schedule(doc)
     except Exception:
-        # Log but don't block submission
+        # Log but don't block submission. The request will still commit, so first
+        # undo what this handler had already written.
+        frappe.db.rollback(save_point="so_on_submit")
         frappe.log_error(
             title=f"so_on_submit failed for {doc.name}",
             message=frappe.get_traceback(),
@@ -518,10 +521,12 @@ doc_events = {"Customer": {"after_insert": "app2.events.create_task"}}
 
 ```python
 def robust_hook(doc, method):
+    frappe.db.savepoint("robust_hook")
     try:
         do_something(doc)
     except Exception:
-        # Log but don't block the main document operation
+        # Log but don't block the main document operation; undo only this hook's writes
+        frappe.db.rollback(save_point="robust_hook")
         frappe.log_error(title=f"robust_hook failed: {doc.name}", message=frappe.get_traceback())
 ```
 

@@ -27,9 +27,10 @@ from frappe.utils import add_months, flt, getdate, today
 MAINTENANCE_INTERVAL_MONTHS = {"Monthly": 1, "Quarterly": 3, "Half-Yearly": 6, "Yearly": 12}
 
 VALID_STATUS_TRANSITIONS = {
-    "In Stock": ["In Use", "Under Maintenance", "Scrapped"],
-    "In Use": ["Under Maintenance", "In Stock", "Scrapped"],
-    "Under Maintenance": ["In Use", "In Stock", "Scrapped"],
+    "Available": ["In Stock", "In Use", "Under Maintenance", "Scrapped"],  # the default
+    "In Stock": ["Available", "In Use", "Under Maintenance", "Scrapped"],
+    "In Use": ["Available", "Under Maintenance", "In Stock", "Scrapped"],
+    "Under Maintenance": ["Available", "In Use", "In Stock", "Scrapped"],
     "Scrapped": [],  # Terminal state
 }
 

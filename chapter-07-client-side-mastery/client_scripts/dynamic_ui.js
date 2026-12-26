@@ -193,8 +193,10 @@ function setup_realtime_updates(frm) {
 				indicator: 'blue'
 			});
 			
-			// Optionally reload
-			frm.reload_doc();
+			// Reloading discards unsaved edits, so only do it when there are none
+			if (!frm.is_dirty()) {
+				frm.reload_doc();
+			}
 		}
 	});
 }

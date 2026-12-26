@@ -5,8 +5,13 @@ A small REST API that lets a supplier's system read and acknowledge its own purc
 ## Installation
 
 ```bash
+# bench can only fetch an app that is its own Git repository, in a folder named after the app
+cp -r /path/to/mastering-erpnext-dev/projects/vendor_portal ~/vendor_portal_app
+cd ~/vendor_portal_app
+git init && git add . && git commit -m "Initial commit"
+
 cd ~/frappe-bench
-bench get-app /path/to/mastering-erpnext-dev/projects/vendor_portal
+bench get-app ~/vendor_portal_app
 bench --site your-site.local install-app vendor_portal_app
 ```
 

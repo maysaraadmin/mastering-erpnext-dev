@@ -26,6 +26,7 @@
   "available_from_date",
   "current_value",
   "accumulated_depreciation",
+  "last_maintenance_date",
   "section_break_4",
   "depreciation_method",
   "useful_life",
@@ -83,7 +84,8 @@
    "in_list_view": 1,
    "label": "Status",
    "options": "Available\nIn Stock\nIn Use\nUnder Maintenance\nScrapped",
-   "default": "Available"
+   "default": "Available",
+   "allow_on_submit": 1
   },
   {
    "fieldname": "location",
@@ -158,6 +160,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "last_maintenance_date",
+   "fieldtype": "Date",
+   "label": "Last Maintenance Date",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "section_break_4",
    "fieldtype": "Section Break",
    "label": "Depreciation"
@@ -202,7 +211,7 @@
    "hidden": 1
   }
  ],
- "modified": "2024-01-01 10:00:00.000000",
+ "modified": "2026-12-26 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Asset Management",
  "name": "Tracked Asset",

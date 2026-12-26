@@ -2,9 +2,11 @@
 
 ## How `frappe.call()` Works Behind the Scenes
 
-`frappe.call()` is the bridge between JavaScript and Python in Frappe. When you call `frm.call('method_name')`, Frappe:
+`frappe.call()` is the bridge between JavaScript and Python in Frappe: it sends the `args` you pass to a whitelisted function and returns the result. It does not send the form.
+
+`frm.call('method_name')` is built on it and runs a method of the document's controller, through the `run_doc_method` endpoint. Frappe:
 1. Takes your current document data
-2. Creates a Document object on the server using `frappe.get_doc()`
+2. Creates a Document object from that data on the server using `frappe.get_doc()`
 3. Executes your whitelisted method on that object
 4. Returns the result
 
@@ -556,7 +558,7 @@ auth_hooks = ["my_app.auth.validate_custom_auth"]
 ?filters={"enabled": ["!=", 0]}
 ```
 
-Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `like`, `not like`, `in`, `not in`, `is`, `is not`, `between`
+Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `like`, `not like`, `in`, `not in`, `is`, `between`. `is` takes the value `"set"` or `"not set"`: `["email", "is", "not set"]`.
 
 ### Pagination and Sorting
 
@@ -607,9 +609,10 @@ def send_otp(mobile):
     pass
 
 @frappe.whitelist()
-@rate_limit(key="email", limit=10, seconds=3600)
+@rate_limit(key="email", limit=10, seconds=3600, ip_based=False)
 def create_account(email):
-    """10 per hour per unique email"""
+    """10 per hour per unique email. By default the IP address is part of the key,
+    so changing the address would get around the limit."""
     pass
 ```
 
@@ -691,7 +694,7 @@ frappe.web_form.fields_list     // All fields in order
 frappe.web_form.is_multi_step_form          // Boolean
 frappe.web_form.current_section             // Current section index
 frappe.web_form.page_breaks                 // jQuery page break elements
-frappe.web_form.toggle_section()            // Move to next section
+frappe.web_form.toggle_section()            // Redraw for current_section; change that first to move
 frappe.web_form.validate_section()          // Validate current section
 frappe.web_form.is_next_section_empty(n)    // Check if section n is empty
 ```
@@ -705,17 +708,18 @@ frappe.web_form.on("status", function(field, value) {
     frappe.web_form.set_df_property("notes", "reqd", value === "Rejected");
 });
 
-// Auto-fill from server
+// Auto-fill from server. frappe.client.get_value checks permissions, so this needs a logged-in
+// user who may read the Customer; it does not work for guests.
 frappe.web_form.on("customer", function(field, value) {
     if (value) {
         frappe.call({
             method: "frappe.client.get_value",
-            args: { doctype: "Customer", filters: { name: value }, fieldname: ["email_id", "phone"] },
+            args: { doctype: "Customer", filters: { name: value }, fieldname: ["email_id", "mobile_no"] },
             callback: (r) => {
                 if (r.message) {
                     frappe.web_form.set_values({
                         email: r.message.email_id,
-                        phone: r.message.phone
+                        phone: r.message.mobile_no
                     });
                 }
             }

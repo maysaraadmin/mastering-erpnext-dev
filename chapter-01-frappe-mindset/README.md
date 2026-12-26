@@ -80,7 +80,7 @@ customer_doctype = {
 3. **Web Form** with client-side validation and responsive layout
 4. **Document Class** with lifecycle hooks and business logic integration
 5. **Permission System** with role-based access control
-6. **Audit Trail** with change tracking and version history
+6. **Audit Trail** with version history, once **Track Changes** is ticked on the DocType
 
 **Why This Architecture Works for Business Applications**
 
@@ -154,9 +154,10 @@ ERPNext (Application)
 ├── Sales & Purchase
 ├── Inventory
 ├── Manufacturing
-├── HR & Payroll
 └── Projects
 ```
+
+HR and Payroll are not part of ERPNext since v14; they live in the separate **Frappe HR** app (`hrms`).
 
 **Key Points:**
 - ERPNext is **built on** Frappe Framework
@@ -172,7 +173,7 @@ ERPNext (Application)
 | **Single Source of Truth** | No synchronization issues between layers | Less code per feature |
 | **Automatic API Generation** | REST endpoints for every DocType | Zero boilerplate for CRUD operations |
 | **Built-in Permissions** | Role-based access control out of the box | No custom security implementation |
-| **Audit Trails** | Complete change tracking by default | Compliance-ready applications |
+| **Audit Trails** | Change tracking per DocType with one checkbox (**Track Changes**) | Compliance-ready applications |
 | **Standard UI Components** | Consistent forms and list views | Professional UI without frontend work |
 
 **What You Trade Away:**
@@ -485,9 +486,9 @@ meta = frappe.get_meta("Customer")
 
 The question every Frappe developer faces: *"Is it enough to focus only on Frappe without learning ERPNext?"*
 
-**From a pure framework perspective: No** — you can be a strong developer with deep Frappe expertise alone. Frappe skills are transferable across any application built on it.
+**From a pure framework perspective: Yes** — you can be a strong developer with deep Frappe expertise alone. Frappe skills are transferable across any application built on it.
 
-**From a market perspective: Sometimes yes** — most clients discover Frappe through ERPNext. Understanding at least the basic ERPNext modules (Accounting, HR, Inventory) makes you more valuable.
+**From a market perspective: Often not** — most clients discover Frappe through ERPNext. Understanding at least the basic ERPNext modules (Accounting, HR, Inventory) makes you more valuable.
 
 The honest breakdown:
 

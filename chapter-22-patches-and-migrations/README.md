@@ -268,10 +268,13 @@ def safe_migrate(source_data):
     success_count = 0
 
     for record in source_data:
+        frappe.db.savepoint("migrate_record")
         try:
             create_document(record)
             success_count += 1
         except Exception as e:
+            # Undo what the failed record had already written, and nothing else
+            frappe.db.rollback(save_point="migrate_record")
             failed_records.append({"record": record, "error": str(e)})
             frappe.log_error(
                 title=f"Migration failed for {record.get('id')}",

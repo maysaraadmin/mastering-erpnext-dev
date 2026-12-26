@@ -104,6 +104,7 @@ Setup, for "Acme Retail buys from Acme Manufacturing":
 
 1. Create a **Customer** that stands for the buyer: check **Is Internal Customer**, set **Represents Company** to `Acme Retail`, and in **Allowed To Transact With** add `Acme Manufacturing`.
 2. Create a **Supplier** that stands for the seller: check **Is Internal Supplier**, set **Represents Company** to `Acme Manufacturing`, and in **Allowed To Transact With** add `Acme Retail`.
+3. Create a **Price List** with both **Buying** and **Selling** ticked, and select it on the first document. With any other price list ERPNext refuses to create the counterpart: "Selected Price List should have buying and selling fields checked."
 
 Then:
 
@@ -152,4 +153,4 @@ def totals_by_company(from_date, to_date):
 
 1. **Starting state:** a fresh site with ERPNext and the setup wizard completed. **Task:** create a group company and two subsidiaries whose charts are based on the group's. **Done when:** the Company tree shows both subsidiaries under the group, and each has its own `Debtors - <abbr>` account.
 2. **Starting state:** the three companies from exercise 1 and a user with the Accounts User role. **Task:** restrict the user to one subsidiary. **Done when:** logged in as that user, the Sales Invoice list shows only that company's invoices and creating one for the other company is refused.
-3. **Starting state:** the two subsidiaries from exercise 1. **Task:** set up internal parties and sell one item from the first to the second. **Done when:** a submitted Sales Order in the first company and a Purchase Order in the second reference each other.
+3. **Starting state:** the two subsidiaries from exercise 1. **Task:** set up internal parties and a shared price list, and sell one item from the first to the second. **Done when:** a submitted Sales Order in the first company and a Purchase Order in the second reference each other.

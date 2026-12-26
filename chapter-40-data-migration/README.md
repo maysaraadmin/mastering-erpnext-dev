@@ -46,6 +46,8 @@ Data Import is the first choice. It validates every row through the DocType's co
 
 In Desk: open the **Data Import** list, create a new import, choose the DocType and **Insert New Records** (or **Update Existing Records**), download the template, fill it in, upload it, review the preview and warnings, then start the import. Failed rows are reported with their error and can be exported, fixed and re-imported.
 
+Warnings are stricter than row errors. A value that does not exist in a linked DocType (an unknown customer group, for example) is a warning, and while one is left **nothing** is imported. Errors raised while saving a row, such as a duplicate, only skip that row.
+
 From the command line, with the same engine:
 
 ```bash
@@ -195,6 +197,6 @@ bench --site erp.example.com restore /path/to/backup.sql.gz
 
 ## Exercises
 
-1. **Starting state:** a test site with ERPNext and a CSV of 20 customers containing two duplicates and one row with an unknown customer group. **Task:** import it with Data Import. **Done when:** 17 customers exist, and you can show the two errors Data Import reported and how you fixed the third row.
+1. **Starting state:** a test site with ERPNext and a CSV of 20 customers containing two duplicates and one row with an unknown customer group. **Task:** import it with Data Import. **Done when:** you can show the warning about the customer group that stopped the first attempt and how you fixed that row; after the fix 18 customers exist and the two duplicates are listed as failed rows. (Customers with the same name are only rejected as duplicates if a unique field such as `legacy_id` is filled in; otherwise ERPNext adds a number to the name.)
 2. **Starting state:** the `import_customers` function above and the same CSV. **Task:** run it twice. **Done when:** the second run prints `created=0`, and the Error Log contains exactly the rows that failed.
 3. **Starting state:** a new company with no transactions, plus these legacy closing figures: one unpaid customer invoice, 10 units of one item in stock, a bank balance, and equity. **Task:** enter the opening balances. **Done when:** Accounts Receivable shows the invoice, Stock Balance shows the 10 units, and Temporary Opening has a zero balance.

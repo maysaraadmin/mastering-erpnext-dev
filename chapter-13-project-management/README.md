@@ -122,8 +122,12 @@ manager) submits it at the end of the week.
 ```python
 # myapp/pm/api.py (continued)
 @frappe.whitelist(methods=["POST"])
-def log_time(task, hours, activity_type, description=None):
-	"""Add a time log for the session user's employee record."""
+def log_time(task, from_time, hours, activity_type, description=None):
+	"""Add a time log for the session user's employee record.
+
+	The caller says when the work started. Assuming "it ended now" fails for the second
+	entry of a day: ERPNext rejects time logs of one employee that overlap.
+	"""
 	hours = flt(hours)
 	if not 0 < hours <= 24:
 		frappe.throw(_("Hours must be between 0 and 24."))
@@ -138,15 +142,15 @@ def log_time(task, hours, activity_type, description=None):
 	timesheet = frappe.get_doc("Timesheet", draft) if draft else frappe.new_doc("Timesheet")
 	timesheet.employee = employee
 
-	to_time = frappe.utils.now_datetime()
+	from_time = frappe.utils.get_datetime(from_time)
 	timesheet.append(
 		"time_logs",
 		{
 			"activity_type": activity_type,
 			"task": task,
 			"project": frappe.db.get_value("Task", task, "project"),
-			"from_time": frappe.utils.add_to_date(to_time, hours=-hours),
-			"to_time": to_time,
+			"from_time": from_time,
+			"to_time": frappe.utils.add_to_date(from_time, hours=hours),
 			"description": description,
 		},
 	)

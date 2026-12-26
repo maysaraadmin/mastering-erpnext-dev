@@ -137,16 +137,15 @@ Explicit commits belong only in long-running scripts and batch jobs that process
 
 ### 5. Client Script Timing Issues
 
-**Problem**: Running scripts before DOM is ready
+**Problem**: Setting values unconditionally in `refresh`
 
-**Symptoms**: Scripts not working, undefined errors
+**Symptoms**: Saved values are overwritten, and every form shows "Not Saved" as soon as it is opened
 
 **Bad Code**:
 ```javascript
-// DON'T DO THIS - Runs too early
+// DON'T DO THIS - refresh runs after every load and every save
 frappe.ui.form.on('Sales Order', {
-    onload: function(frm) {
-        // This might run before fields are ready
+    refresh: function(frm) {
         frm.set_value('customer', 'CUST-001');
     }
 });
@@ -154,10 +153,9 @@ frappe.ui.form.on('Sales Order', {
 
 **Good Code**:
 ```javascript
-// DO THIS - Wait for proper initialization
+// DO THIS - Set defaults once, and only on new documents
 frappe.ui.form.on('Sales Order', {
-    refresh: function(frm) {
-        // This runs after form is fully loaded
+    onload: function(frm) {
         if (frm.is_new() && !frm.doc.customer) {
             frm.set_value('customer', 'CUST-001');
         }

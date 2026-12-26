@@ -178,10 +178,11 @@ class ProductionSchedule(Document):
                 continue
 
             work_order = frappe.get_doc("Work Order", row.work_order)
+            # Unlink first: Frappe refuses to delete a document that is still linked
+            row.db_set("work_order", None)
             if work_order.docstatus == 1:
                 work_order.cancel()
             elif work_order.docstatus == 0:
-                frappe.delete_doc("Work Order", work_order.name)
-            row.db_set("work_order", None)
+                work_order.delete()
 
         self.db_set("status", "Cancelled")

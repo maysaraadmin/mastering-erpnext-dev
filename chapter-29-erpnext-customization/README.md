@@ -96,6 +96,13 @@ make_property_setter(
 )
 ```
 
+`make_property_setter` does not set a module, so the fixture filter `["module", "=", "My App"]` from section 1 would skip these records. Set it on the returned document:
+
+```python
+ps = make_property_setter("Customer", "customer_name", "reqd", "1", "Check")
+ps.db_set("module", "My App")
+```
+
 **Common Properties:**
 - `reqd` — Make field mandatory
 - `hidden` — Hide field

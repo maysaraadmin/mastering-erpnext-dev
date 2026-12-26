@@ -63,13 +63,14 @@ print(doc.name)  # e.g., "CUST-0001"
 
 # Update single field directly in the database
 # (no validate(), no on_update(), no permission check)
-doc = frappe.get_doc("Sales Order", "SO-0001")
-doc.db_set("status", "Completed")
+# Never do this to a field ERPNext calculates, such as the status of a Sales Order.
+doc = frappe.get_doc("Customer", "CUST-001")
+doc.db_set("customer_group", "Commercial")
 
 # Update multiple fields the same way
 doc.db_set({
-    "status": "Completed",
-    "delivery_status": "Fully Delivered",
+    "customer_group": "Commercial",
+    "territory": "India",
 })
 
 # Same thing without loading the document. This also skips controller
@@ -77,8 +78,8 @@ doc.db_set({
 frappe.db.set_value("Customer", "CUST-001", {"customer_group": "Commercial"})
 
 # Load, update, save (full validation)
-doc = frappe.get_doc("Sales Order", "SO-0001")
-doc.status = "Completed"
+doc = frappe.get_doc("Customer", "CUST-001")
+doc.customer_group = "Commercial"
 doc.save(ignore_permissions=True)
 
 # Delete document
@@ -177,7 +178,7 @@ try:
 except Exception:
     frappe.log_error(title="Operation Failed", message=frappe.get_traceback())
 
-# Show alert (non-blocking)
+# Open a message dialog in the user's browser, e.g. from a background job
 frappe.publish_realtime("msgprint", {"message": "Background job done"}, user=frappe.session.user)
 ```
 
@@ -191,8 +192,13 @@ class SalesOrder(Document):
 
     def validate(self):
         old_doc = self.get_doc_before_save()
-        if old_doc and self.customer != old_doc.customer and self.docstatus == 1:
-            frappe.throw(_("Cannot change customer after submission"))
+        if old_doc and self.customer != old_doc.customer:
+            frappe.msgprint(_("Customer changed: check the prices"))
+
+    def before_update_after_submit(self):
+        # validate() does not run here. Only "Allow on Submit" fields can change at all.
+        if not self.delivery_date:
+            frappe.throw(_("Delivery Date cannot be removed after submission"))
 
     def on_submit(self):
         self.notify_warehouse()
@@ -531,9 +537,9 @@ def send_otp(mobile):
     pass
 
 @frappe.whitelist()
-@rate_limit(key="email", limit=10, seconds=3600)
+@rate_limit(key="email", limit=10, seconds=3600, ip_based=False)
 def create_account(email):
-    """10 per hour per email"""
+    """10 per hour per email (with the default ip_based=True: per email and IP address)"""
     pass
 ```
 
@@ -612,7 +618,7 @@ frappe.db.updatedb("Customer")  # sync the column type with the new meta
 | Text, Small Text | TEXT | about 10 bytes |
 | Long Text, Text Editor, Code | LONGTEXT | about 12 bytes |
 | Int | INT(11) | 4 bytes |
-| Check | TINYINT | 1 byte |
+| Check | INT(1) | 4 bytes |
 
 ### Useful SQL Queries
 
@@ -739,7 +745,7 @@ frappe.ui.keys.add_shortcut({
         frappe.msgprint(__("Custom shortcut triggered"));
     },
     description: __("My Custom Action"),
-    page: "Form",
+    // page: frm.page,   // optional: only on this page; a page object, not a string
     ignore_inputs: false,
 });
 
@@ -762,14 +768,14 @@ frappe.utils.getdate("2024-01-15")      # date object
 frappe.utils.add_days("2024-01-15", 7)  # "2024-01-22"
 frappe.utils.add_months("2024-01-15", 1)
 frappe.utils.date_diff("2024-01-31", "2024-01-01")  # 30
-frappe.utils.get_first_day("2024-01-15")  # "2024-01-01"
-frappe.utils.get_last_day("2024-01-15")   # "2024-01-31"
+frappe.utils.get_first_day("2024-01-15")  # date object: 2024-01-01
+frappe.utils.get_last_day("2024-01-15")   # date object: 2024-01-31
 
 # Numbers
 frappe.utils.flt(123.456, 2)            # 123.46
 frappe.utils.cint("123")               # 123
 frappe.utils.cstr(123)                 # "123"
-frappe.utils.money_in_words(1500)      # "One Thousand Five Hundred"
+frappe.utils.money_in_words(1500)      # "USD One Thousand, Five Hundred only."
 
 # Strings
 frappe.utils.strip_html("<b>Hello</b>")  # "Hello"
@@ -788,6 +794,12 @@ frappe.utils.get_files_path()
 ### frappe.logger
 
 ```python
+from frappe.utils.logger import set_log_level
+
+# By default only errors are written (warnings too under `bench start`).
+# Lower the level before creating the logger, or debug and info lines are dropped.
+set_log_level("INFO")
+
 # Get logger
 logger = frappe.logger("myapp", allow_site=True, file_count=50)
 
@@ -993,7 +1005,7 @@ console.log(frm.fields_dict["customer"]);
 | Create and edit standard DocTypes from the UI | Allowed | Blocked (custom DocTypes and Customize Form only) |
 | DocType changes exported to JSON files in the app | Yes | No |
 
-Asset minification is decided by how you build (`bench build --production`), not by this flag. See Chapter 37 for the full list.
+With `developer_mode` on, `bench build` also skips minification unless you pass `--production`. See Chapter 37 for the full list.
 
 ### Enable/Disable
 

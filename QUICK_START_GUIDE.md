@@ -56,24 +56,21 @@ Open your site in the browser (for a site named `your-site.local`, run `bench us
 **Access:** Desk > Asset Management
 
 **Try This:**
-1. Create an Asset Category (e.g., "Laptops")
-2. Create an Asset with purchase details
-3. Assign the asset to an employee
+1. Create a Tracked Asset Category (e.g., "Laptops")
+2. Create a Tracked Asset with purchase details and submit it
+3. Assign the asset to an employee with an Asset Assignment
 4. Schedule maintenance
-5. View the dashboard: `/app/asset-dashboard`
-6. Run the Utilization Report
+5. Run the Asset Utilization Report
 
 ### Production Planning Tool
 
 **Access:** Desk > Production Planning
 
 **Try This:**
-1. Create a Sales Order (if not exists)
-2. Create a Production Plan
-3. Select "Get Items From" > "Sales Order"
-4. Click "Get Sales Orders"
-5. Click "Get Raw Materials" for BOM explosion
-6. Submit to create work orders
+1. Create an Item with a submitted, default BOM
+2. Submit a Sales Order for that item
+3. Open the draft Production Schedule that was created from it
+4. Submit the schedule to create draft Work Orders
 
 ### Vendor Portal
 
@@ -107,11 +104,14 @@ ls -la background_jobs/
 ### Run Tests (Chapter 15)
 
 ```bash
+# Allow tests on this site (use a development site)
+bench --site your-site.local set-config allow_tests true
+
 # Run all tests
 bench --site your-site.local run-tests --app asset_management_app
 
-# Run specific test
-bench --site your-site.local run-tests --doctype "Asset"
+# Run one test file
+bench --site your-site.local run-tests --module asset_management_app.asset_management.tests.test_assignment_flow
 ```
 
 ---
@@ -205,7 +205,7 @@ bench --site your-site.local add-system-manager your@email.com
 
 ### API authentication issues
 - Check the Authorization header format described in `projects/vendor_portal/README.md`
-- Check that the user behind the credentials has the roles the endpoint requires
+- Check that an active Vendor record is linked to the user behind the credentials; no ERPNext role is needed
 
 ---
 

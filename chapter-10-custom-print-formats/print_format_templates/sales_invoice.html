@@ -86,10 +86,23 @@
 				<td class="text-right">{{ tax.get_formatted("tax_amount", doc) }}</td>
 			</tr>
 			{% endfor %}
+			{% if doc.discount_amount %}
+			<tr>
+				<td>Discount:</td>
+				<td class="text-right">- {{ doc.get_formatted("discount_amount") }}</td>
+			</tr>
+			{% endif %}
 			<tr>
 				<td class="grand-total">Grand Total:</td>
 				<td class="grand-total text-right">{{ doc.get_formatted("grand_total") }}</td>
 			</tr>
+			{% if doc.rounded_total %}
+			<!-- in_words below is the rounded total, so show that figure too -->
+			<tr>
+				<td class="grand-total">Rounded Total:</td>
+				<td class="grand-total text-right">{{ doc.get_formatted("rounded_total") }}</td>
+			</tr>
+			{% endif %}
 		</table>
 		{% if doc.in_words %}<p>{{ doc.in_words|e }}</p>{% endif %}
 	</div>

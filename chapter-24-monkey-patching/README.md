@@ -73,12 +73,12 @@ override_whitelisted_methods = {
 ```python
 # hooks.py
 override_doctype_class = {
-    "User": "custom_app.overrides.CustomUser"
+    "User": "custom_app.overrides.user_overrides.CustomUser"
 }
 ```
 
 ```python
-# custom_app/overrides.py
+# custom_app/overrides/user_overrides.py
 import frappe
 from frappe import _
 from frappe.core.doctype.user.user import User

@@ -1,6 +1,7 @@
 [
     {
         "doctype": "Property Setter",
+        "name": "Tracked Asset-asset_name-label",
         "doctype_or_field": "DocField",
         "doc_type": "Tracked Asset",
         "field_name": "asset_name",
@@ -10,6 +11,7 @@
     },
     {
         "doctype": "Property Setter",
+        "name": "Tracked Asset-location-reqd",
         "doctype_or_field": "DocField",
         "doc_type": "Tracked Asset",
         "field_name": "location",
@@ -19,6 +21,7 @@
     },
     {
         "doctype": "Property Setter",
+        "name": "Tracked Asset-purchase_amount-description",
         "doctype_or_field": "DocField",
         "doc_type": "Tracked Asset",
         "field_name": "purchase_amount",

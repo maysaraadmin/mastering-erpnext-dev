@@ -409,7 +409,7 @@ bench run-tests
 bench run-tests --app erpnext
 bench run-tests --doctype "User" --coverage
 bench run-tests --test "test_user_creation" --failfast
-bench run-ui-tests erpnext --headless --parallel
+bench run-ui-tests erpnext --headless
 ```
 
 ### Utilities

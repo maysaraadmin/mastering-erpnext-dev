@@ -104,6 +104,7 @@ scheduler_events = {
 	"all": [],
 	"daily": [
 		"asset_management_app.tasks.daily.check_maintenance_due",
+		"asset_management_app.tasks.daily.release_returned_assets",
 		"asset_management_app.tasks.daily.update_asset_values"
 	],
 	"hourly": [],

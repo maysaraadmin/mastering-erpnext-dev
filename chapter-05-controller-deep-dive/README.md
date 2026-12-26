@@ -41,7 +41,7 @@ doc.save()     before_update_after_submit
 doc.cancel()   before_cancel
                → [UPDATE docstatus=2] → on_cancel → on_change
 
-doc.delete()   on_trash → [DELETE] → after_delete
+doc.delete()   on_trash → on_change → (link check) → [DELETE] → after_delete
 ```
 
 Things to remember:
@@ -213,7 +213,6 @@ class CustomDocument(Document):
 Do not override `db_insert()` or `db_update()` in a normal controller; they are the framework's SQL writers. (Virtual DocTypes, Chapter 21, are the exception.)
 
 Never call `self.save()` from `on_update`: it starts the lifecycle again. To change a field after the row has been written, use `self.db_set("fieldname", value)`.
-```
 
 #### Submission Hooks
 
@@ -583,6 +582,7 @@ create_asset_maintenance: function(frm) {
 @frappe.whitelist()
 def create_user_from_employee(employee, email=None):
     emp = frappe.get_doc("Employee", employee)
+    emp.check_permission("write")  # get_doc() does not check permissions
     
     # Parse name
     parts = emp.employee_name.split(" ")
@@ -627,6 +627,11 @@ create_user: function(frm) {
 @frappe.whitelist()
 def create_purchase_from_sales(sales_order):
     so = frappe.get_doc("Sales Order", sales_order)
+    # get_doc() does not check permissions: without these lines any logged-in user
+    # could read the items and prices of any order
+    so.check_permission("read")
+    frappe.has_permission("Purchase Order", "create", throw=True)
+
     po = frappe.new_doc("Purchase Order")
     po.supplier = "DEFAULT-SUPPLIER"
     po.transaction_date = frappe.utils.today()

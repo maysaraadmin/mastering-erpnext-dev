@@ -7,8 +7,13 @@ ERPNext already ships DocTypes named Asset, Asset Category and Asset Maintenance
 ## Installation
 
 ```bash
+# bench can only fetch an app that is its own Git repository, in a folder named after the app
+cp -r /path/to/mastering-erpnext-dev/projects/asset_management ~/asset_management_app
+cd ~/asset_management_app
+git init && git add . && git commit -m "Initial commit"
+
 cd ~/frappe-bench
-bench get-app /path/to/mastering-erpnext-dev/projects/asset_management
+bench get-app ~/asset_management_app
 bench --site your-site.local install-app asset_management_app
 ```
 
@@ -23,7 +28,7 @@ The roles Asset Manager and Asset User are created on install from the DocType p
 | Asset Assignment | Yes | Assigns an asset to an employee for a date range |
 | Tracked Asset Maintenance | No | A maintenance job and the next due date |
 
-**Tracked Asset** statuses are Available, In Stock, In Use, Under Maintenance and Scrapped. The allowed transitions are in `VALID_STATUS_TRANSITIONS`; Scrapped is final. An asset that is In Use cannot be deleted.
+**Tracked Asset** statuses are Available, In Stock, In Use, Under Maintenance and Scrapped. The allowed transitions are in `VALID_STATUS_TRANSITIONS`; Scrapped is final. The status can still be changed after submitting. An asset that is In Use cannot be deleted.
 
 **Depreciation** is recalculated on every save and by the scheduler:
 
@@ -33,7 +38,9 @@ The roles Asset Manager and Asset User are created on install from the DocType p
 
 Current value never falls below salvage value. The figures are kept on the asset only; the app does not post accounting entries.
 
-**Asset Assignment** refuses overlapping date ranges for the same asset. Submitting sets the asset to In Use and records the custodian; cancelling sets it back to Available.
+**Asset Assignment** refuses overlapping date ranges for the same asset. Submitting sets the asset to In Use and records the custodian. To return an asset, set *To Date* on the submitted assignment: a past date frees the asset at once, otherwise the daily task frees it the day after. Cancelling also frees it.
+
+**Tracked Asset Maintenance**: an open job is due on its *Maintenance Date*. Completing one records *Last Maintenance Date* on the asset and, if the category has maintenance enabled or *Next Maintenance Date* is filled in, creates the next Scheduled job.
 
 ## Whitelisted methods
 
@@ -51,7 +58,7 @@ Current value never falls below salvage value. The figures are kept on the asset
 
 | Frequency | Task |
 |---|---|
-| Daily | Email Asset Managers the maintenance due in the next 7 days; recalculate asset values |
+| Daily | Email Asset Managers the maintenance due in the next 7 days; free assets whose assignment has ended; recalculate asset values |
 | Weekly | Email a utilization summary by category |
 | Monthly | Recalculate depreciation and email a summary to Asset and Accounts Managers |
 
@@ -65,7 +72,7 @@ bench --site your-site.local execute \
   --kwargs '{"csv_path": "/path/to/assets.csv"}'
 ```
 
-Required columns: `asset_name`, `asset_category`, `purchase_date`, `purchase_amount`. Rows whose serial number or asset name already exists are skipped, so the import can be re-run.
+Required columns: `asset_name`, `asset_category`, `purchase_date`, `purchase_amount`. Rows whose serial number or asset name already exists are skipped, so the import can be re-run. A bad row is reported in Error Log and does not affect the others.
 
 ## License
 
