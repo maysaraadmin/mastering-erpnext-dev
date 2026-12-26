@@ -316,6 +316,8 @@ frappe.ui.form.on("Sales Order", {
 });
 ```
 
+`setup` is the right place for your own DocTypes. On ERPNext's transaction forms (Sales Order, Purchase Order and so on), ERPNext sets its own filters for `customer`, `supplier`, `item_code` and other fields later, while a new form loads, and silently replaces yours. There, call `set_query` in `onload_post_render`. Your filter then replaces ERPNext's, so repeat the conditions you still need, such as `has_variants: 0` for items.
+
 #### Child Table Manipulation
 
 ```javascript
@@ -617,6 +619,7 @@ frappe.ui.form.on("Sales Order", {
 **Access the raw input element:**
 
 ```javascript
+// In a Lead form. A read-only field has no input element
 let input_el = frm.fields_dict.email_id.$wrapper.find("input")[0];
 input_el.setAttribute("placeholder", __("Enter work email"));
 ```
@@ -632,6 +635,10 @@ For a DocType of your own app, put the settings in `<doctype>_list.js` in the Do
 frappe.listview_settings["Tracked Asset"] = {
     // Extra fields to fetch (not shown as columns, but available in JS)
     add_fields: ["status", "asset_category", "location"],
+
+    // Tracked Asset is submittable. Without this, every draft shows a red "Draft"
+    // and get_indicator is not called for it
+    has_indicator_for_draft: 1,
 
     // Custom status indicator: [label, color, filter applied when it is clicked]
     get_indicator: function(doc) {

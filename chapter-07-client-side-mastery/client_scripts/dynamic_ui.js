@@ -25,8 +25,10 @@ function toggle_fields_by_customer_type(frm) {
 }
 
 // Example 2: Dynamic Filters
+// In your own DocTypes, use setup. ERPNext sets its own filters on Purchase Order
+// while the form loads, so here they must be set after that.
 frappe.ui.form.on('Purchase Order', {
-	onload: function(frm) {
+	onload_post_render: function(frm) {
 		// Static filter for the supplier field
 		frm.set_query('supplier', function() {
 			return {
@@ -47,11 +49,12 @@ frappe.ui.form.on('Purchase Order', {
 			};
 		});
 		
-		// Set dynamic query for items
+		// This replaces ERPNext's item filter, so has_variants (no templates) is repeated
 		frm.set_query('item_code', 'items', function() {
 			return {
 				filters: {
 					'is_purchase_item': 1,
+					'has_variants': 0,
 					'disabled': 0
 				}
 			};
