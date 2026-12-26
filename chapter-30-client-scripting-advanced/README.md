@@ -116,15 +116,17 @@ frappe.ui.form.on("Sales Order", {
         // Scroll to field
         frm.scroll_to_field("grand_total");
 
-        // Focus on field
-        frm.get_field("customer").input.focus();
+        // Focus on field. The input does not exist while the field is read-only.
+        if (frm.is_new()) {
+            frm.get_field("customer").input?.focus();
+        }
     },
 
     order_type: function(frm) {
         // Conditional field visibility
         const is_maintenance = frm.doc.order_type === "Maintenance";
-        frm.toggle_display(["maintenance_date", "maintenance_schedule"], is_maintenance);
-        frm.toggle_reqd("maintenance_date", is_maintenance);
+        frm.toggle_display("delivery_date", !is_maintenance);
+        frm.toggle_reqd("delivery_date", !is_maintenance);
     },
 });
 ```
@@ -408,8 +410,13 @@ let filtered = frm.doc.items.filter((row) => row.qty > 0);
 
 ```javascript
 // myapp/public/js/sales_order_list.js
-frappe.listview_settings["Sales Order"] = {
-    // Add indicator colors
+// ERPNext has already defined settings for this list. Extend that object: assigning a new
+// one would drop ERPNext's add_fields and menu actions.
+const so_list = (frappe.listview_settings["Sales Order"] ||= {});
+const erpnext_onload = so_list.onload;
+
+Object.assign(so_list, {
+    // Add indicator colors (this one does replace ERPNext's)
     get_indicator: function(doc) {
         if (doc.status === "Completed") return [__("Completed"), "green", "status,=,Completed"];
         if (doc.status === "Cancelled") return [__("Cancelled"), "red", "status,=,Cancelled"];
@@ -419,6 +426,7 @@ frappe.listview_settings["Sales Order"] = {
 
     // Add custom buttons to list
     onload: function(listview) {
+        erpnext_onload?.(listview);
         listview.page.add_action_item(__("Bulk Approve"), function() {
             let selected = listview.get_checked_items();
             if (!selected.length) {
@@ -463,7 +471,7 @@ frappe.listview_settings["Sales Order"] = {
             });
         },
     },
-};
+});
 ```
 
 ---
@@ -558,7 +566,13 @@ def make_purchase_order(source_name, target_doc=None):
                 "field_map": {
                     "name": "sales_order_item",
                     "parent": "sales_order",
+                    "delivery_date": "schedule_date",
                 },
+                # The selling price and discounts must not become the buying price
+                "field_no_map": [
+                    "rate", "price_list_rate", "discount_percentage", "discount_amount",
+                    "pricing_rules", "margin_type", "margin_rate_or_amount", "item_tax_template",
+                ],
             },
         },
         target_doc,
@@ -566,7 +580,7 @@ def make_purchase_order(source_name, target_doc=None):
     )
 ```
 
-Fields with the same name in source and target (`item_code`, `qty`, `rate`, …) are copied automatically; `field_map` is only for fields whose names differ. The user picks the supplier on the new Purchase Order.
+Fields with the same name in source and target (`item_code`, `qty`, `uom`, …) are copied automatically; `field_map` is only for fields whose names differ, and `field_no_map` lists the ones that must not be copied. The user picks the supplier on the new Purchase Order.
 
 ---
 

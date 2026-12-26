@@ -39,13 +39,25 @@ require_not_root() {
 install_packages() {
 	sudo apt-get update
 	sudo apt-get install -y \
-		git curl cron \
+		git curl wget cron \
 		python3-dev python3-venv python3-pip pipx \
 		build-essential pkg-config libmariadb-dev \
 		mariadb-server mariadb-client \
 		redis-server \
 		nginx supervisor fail2ban ansible \
-		xvfb libfontconfig wkhtmltopdf
+		xvfb libfontconfig fontconfig xfonts-75dpi xfonts-base
+
+	# Frappe v15 needs Python 3.11 or newer. Ubuntu 22.04 defaults to 3.10 but also packages 3.11.
+	if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+		sudo apt-get install -y python3.11 python3.11-dev python3.11-venv
+	fi
+
+	# Ubuntu's own wkhtmltopdf lacks the patched Qt: PDFs would lose headers and footers.
+	if ! wkhtmltopdf --version 2>/dev/null | grep -q "patched qt"; then
+		local deb="wkhtmltox_0.12.6.1-3.jammy_$(dpkg --print-architecture).deb"
+		wget -qO "/tmp/$deb" "https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/$deb"
+		sudo apt-get install -y "/tmp/$deb"
+	fi
 
 	# Node.js 18 and yarn (Frappe v15)
 	if ! command -v node >/dev/null; then
@@ -79,7 +91,8 @@ install_site() {
 	configure_mariadb
 
 	if [ ! -d "$BENCH_DIR" ]; then
-		bench init --frappe-branch "$FRAPPE_BRANCH" "$BENCH_DIR"
+		bench init --frappe-branch "$FRAPPE_BRANCH" \
+			--python "$(command -v python3.11 || command -v python3)" "$BENCH_DIR"
 	fi
 	cd "$BENCH_DIR"
 

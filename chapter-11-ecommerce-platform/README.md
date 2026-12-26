@@ -145,13 +145,19 @@ def as_system():
 	on Item. A portal user has none, and the document's ignore_permissions flag does
 	not reach that check. Use this only after the code has established that the
 	document belongs to the caller.
+
+	Documents created in the block are owned by Administrator. set_user() also replaces
+	the session id and data and empties form_dict, so those are put back as well.
 	"""
-	user = frappe.session.user
+	session, form_dict = frappe.local.session, frappe.local.form_dict
+	user, sid, data = session.user, session.sid, session.data
 	frappe.set_user("Administrator")
 	try:
 		yield
 	finally:
 		frappe.set_user(user)
+		session.sid, session.data = sid, data
+		frappe.local.form_dict = form_dict
 
 
 def get_customer():
@@ -170,8 +176,8 @@ def get_customer():
 def get_cart(create=False):
 	"""The open cart of the session user's customer, or a new unsaved one.
 
-	The cart belongs to the customer, as in ERPNext's own shop: two contacts of the
-	same customer share it.
+	The cart belongs to the customer: two contacts of the same customer share it. Add
+	`contact_person` to the filters and to the new cart if each contact needs their own.
 	"""
 	customer = get_customer()
 	name = frappe.db.get_value(
@@ -412,8 +418,8 @@ title.textContent = item.web_item_name;
 card.appendChild(title);
 ```
 
-In Jinja portal templates values are escaped by default; only use `| safe` on content
-that was sanitised on save.
+Jinja portal templates do **not** escape values: autoescaping is off in Frappe. Write
+`{{ item.web_item_name | e }}` for every value a user can type.
 
 ## 🛠️ Practical Exercises
 
@@ -445,7 +451,7 @@ Write a test for `pay_order`.
 - **Never trust client-supplied prices, totals or document names.** Recompute on the server and check ownership.
 - **Charge once.** Order before charge, idempotency key, narrow `except`, webhook as the source of truth.
 - **External calls go in background jobs** enqueued after commit, with an Integration Request log.
-- **Escape on output.** `textContent` in JavaScript, default escaping in Jinja.
+- **Escape on output.** `textContent` in JavaScript, `| e` in Jinja.
 
 ## 📖 Further Reading
 

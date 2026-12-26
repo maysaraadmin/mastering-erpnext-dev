@@ -68,11 +68,11 @@ from frappe import _
 @frappe.whitelist(methods=["POST"])
 def hold_order(name: str, reason: str):
     doc = frappe.get_doc("Sales Order", name)
-    doc.check_permission("write")
+    doc.check_permission("submit")  # what ERPNext itself asks for here
     if doc.docstatus != 1:
         frappe.throw(_("Only submitted orders can be put on hold"))
     doc.add_comment("Comment", _("Put on hold: {0}").format(frappe.utils.escape_html(reason)))
-    doc.db_set("status", "On Hold")
+    doc.update_status("On Hold")  # ERPNext's method also updates reserved quantities
 ```
 
 Related calls: `frm.remove_custom_button(label, group)`, `frm.change_custom_button_type(label, group, "primary")`, `frm.page.set_primary_action(label, handler)`.
@@ -128,7 +128,7 @@ frappe.listview_settings["Maintenance Request"] = {
 
 ## 34.3 Quick Entry
 
-When a DocType has **Quick Entry** ticked, creating a record from a Link field or the list view opens a small dialog instead of the full form. The dialog contains the mandatory fields plus every field that has **Allow in Quick Entry** ticked. Frappe falls back to the full form when the DocType has a mandatory child table or too many mandatory fields.
+When a DocType has **Quick Entry** ticked, creating a record from a Link field or the list view opens a small dialog instead of the full form. The dialog contains the mandatory fields plus every field that has **Allow in Quick Entry** ticked. Frappe falls back to the full form when the DocType has a mandatory child table.
 
 To change the dialog, define a class named `<DocType without spaces>QuickEntryForm` that extends `frappe.ui.form.QuickEntryForm`. Frappe looks it up by name. ERPNext does this for Customer, Supplier and Item.
 
@@ -209,7 +209,7 @@ frm.fields_dict.summary_html.$wrapper.html(`<p>Customer: ${name}</p>`);
 $("<p>").text(frm.doc.customer_name).appendTo(frm.fields_dict.summary_html.$wrapper.empty());
 ```
 
-On the server use `frappe.utils.escape_html()` for plain text and `frappe.utils.html_utils.sanitize_html()` when some markup must be allowed. Jinja templates in print formats and web pages escape `{{ value }}` automatically unless you add `| safe`.
+On the server use `frappe.utils.escape_html()` for plain text and `frappe.utils.html_utils.sanitize_html()` when some markup must be allowed. Jinja templates in print formats and web pages do **not** escape by themselves: write `{{ value | e }}` for anything a user can type.
 
 ---
 
@@ -262,21 +262,28 @@ frm.refresh_field("items");
 **Avoiding infinite loops:**
 
 ```javascript
-// BAD — circular dependency
-frappe.ui.form.on("Sales Order", {
-    customer: (frm) => frm.set_value("territory", "Default"),
-    territory: (frm) => frm.set_value("customer", "Default")  // Loop!
+// BAD: each handler gives the other field a new value, so they never settle.
+// (set_value does nothing when the value is unchanged, which ends most such loops.)
+frappe.ui.form.on("My DocType", {
+    width: (frm) => frm.set_value("height", frm.doc.width + 1),
+    height: (frm) => frm.set_value("width", frm.doc.height + 1),  // Loop!
 });
 
-// GOOD — use a flag
-frappe.ui.form.on("Sales Order", {
-    customer: (frm) => {
-        if (!frm._updating) {
-            frm._updating = true;
-            frm.set_value("territory", "Default");
-            frm._updating = false;
-        }
+// GOOD: a flag that both handlers respect. set_value is asynchronous: without `await`
+// the flag would be cleared before the other handler runs.
+async function set_quietly(frm, field, value) {
+    if (frm._updating) return;
+    frm._updating = true;
+    try {
+        await frm.set_value(field, value);
+    } finally {
+        frm._updating = false;
     }
+}
+
+frappe.ui.form.on("My DocType", {
+    width: (frm) => set_quietly(frm, "height", frm.doc.width + 1),
+    height: (frm) => set_quietly(frm, "width", frm.doc.height + 1),
 });
 ```
 
@@ -401,7 +408,7 @@ frappe.ui.keys.add_shortcut({
         frappe.msgprint(__("Custom shortcut triggered"));
     },
     description: __("My Custom Action"),
-    page: "Form",
+    // page: frm.page,   // optional: a page object, not a string
     ignore_inputs: false,
     condition: function() { return !!cur_frm; }
 });

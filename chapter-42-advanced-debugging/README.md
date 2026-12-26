@@ -100,7 +100,11 @@ A job that works when called directly but fails in the worker usually depends on
 
 ```python
 import frappe
+from frappe.utils.logger import set_log_level
 
+# By default only errors are written (warnings too under `bench start`).
+# Set the level before creating the logger, or the info lines below are dropped.
+set_log_level("INFO")
 logger = frappe.logger("order_sync", allow_site=True, file_count=10)
 
 

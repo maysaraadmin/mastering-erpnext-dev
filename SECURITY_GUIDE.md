@@ -152,7 +152,7 @@ Keyword blacklists ("reject input containing `select` or `drop`") do not prevent
 
 ## 5. Cross-site scripting (XSS)
 
-- **Jinja templates** (print formats, web pages, email templates) escape `{{ value }}` by default. Do not add `| safe` to user-supplied values.
+- **Jinja templates** (print formats, web pages, email templates) do **not** escape `{{ value }}`: autoescaping is off in Frappe. Write `{{ value | e }}` for anything a user can type, and never add `| safe` to it.
 - **Client scripts:** when you build HTML from data, escape it:
 
   ```javascript
@@ -176,7 +176,7 @@ def request_callback(phone: str):
     ...
 ```
 
-This allows 5 calls per hour per IP address. Pass `key="<argument name>"` to limit per value of a request argument instead. Use it on every guest endpoint and on anything expensive.
+This allows 5 calls per hour per IP address. Pass `key="<argument name>"` to count per IP address **and** value of that request argument. Add `ip_based=False` to count per value alone, for example per phone number; otherwise changing the IP address gets around the limit. Use it on every guest endpoint and on anything expensive.
 
 Login attempts are limited by System Settings (**Allow Consecutive Login Attempts**, **Allow Login After Fail**); you do not implement this yourself.
 

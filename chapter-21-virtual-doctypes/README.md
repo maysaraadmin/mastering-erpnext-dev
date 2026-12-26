@@ -118,8 +118,9 @@ class ProductCatalog(Document):
     @staticmethod
     def get_list(args):
         data = _read()
-        start = int(args.get("start") or 0)
-        page_length = int(args.get("page_length") or 20)
+        # Desk sends start/page_length; frappe.get_list and the REST API send limit_*
+        start = int(args.get("start") or args.get("limit_start") or 0)
+        page_length = int(args.get("page_length") or args.get("limit_page_length") or 20)
         items = list(data.values())
         return [frappe._dict(item) for item in items[start : start + page_length]]
 
@@ -164,8 +165,8 @@ doc.product_name = "Widget Pro"
 doc.price = 99.99
 doc.insert()
 
-# Read
-doc = frappe.get_doc("Product Catalog", "widget-pro")
+# Read (without a naming rule on the DocType, the name is a random hash)
+doc = frappe.get_doc("Product Catalog", doc.name)
 print(doc.price)
 
 # Update
@@ -198,8 +199,8 @@ class WeatherReading(Document):
     @staticmethod
     def get_list(args):
         resp = requests.get(f"{API_BASE}/readings", params={
-            "start": args.get("start", 0),
-            "limit": args.get("page_length", 20),
+            "start": args.get("start") or args.get("limit_start") or 0,
+            "limit": args.get("page_length") or args.get("limit_page_length") or 20,
         }, timeout=TIMEOUT)
         resp.raise_for_status()
         return [frappe._dict(r) for r in resp.json()["data"]]
@@ -350,14 +351,11 @@ doc.first_name + " " + doc.last_name
 # Age from date of birth
 frappe.utils.date_diff(frappe.utils.nowdate(), doc.date_of_birth) // 365
 
-# Sum of child table
-sum(item.amount for item in doc.items)
-
 # Boolean flag
 doc.status == "Active"
 ```
 
-Frappe evaluates this with `frappe.safe_eval()` — a sandboxed Python evaluator.
+Frappe evaluates this with `frappe.safe_eval()` — a sandboxed Python evaluator. Only `doc`, `frappe.utils` functions and `int`, `float` and `round` are available. Other builtins such as `sum`, `len` and `any` raise a `NameError` every time the document is loaded, so use a `@property` (Method 1) for totals over a child table.
 
 ---
 
@@ -394,12 +392,12 @@ You can add virtual fields to **any DocType** — including ERPNext core DocType
 custom_field = frappe.get_doc({
     "doctype": "Custom Field",
     "dt": "Sales Order",
-    "fieldname": "total_weight_virtual",
-    "label": "Total Weight",
+    "fieldname": "average_unit_weight",
+    "label": "Average Weight per Unit",
     "fieldtype": "Float",
     "is_virtual": 1,
     "insert_after": "items",
-    "options": "sum((item.qty or 0) * (item.weight_per_unit or 0) for item in doc.items)",
+    "options": "(doc.total_net_weight or 0) / doc.total_qty if doc.total_qty else 0",
 })
 custom_field.insert()
 ```

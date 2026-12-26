@@ -162,7 +162,7 @@ sudo supervisorctl update
 ### File upload fails
 
 - Disk full: `df -h`.
-- File larger than the limit: the default is 10 MB. Raise it (value in bytes), and check nginx's `client_max_body_size` in the generated config:
+- File larger than the limit: the default is 25 MB. Raise **Max File Size** in System Settings (in MB; it takes precedence) or the site config value below (in bytes), and check nginx's `client_max_body_size` in the generated config:
 
 ```bash
 bench --site <site> set-config max_file_size 52428800

@@ -502,12 +502,15 @@ while names := frappe.get_all("Sales Invoice", filters={"custom_migrated": 0}, p
     frappe.db.set_value("Sales Invoice", {"name": ("in", names)}, "custom_migrated", 1)
     frappe.db.commit()
 
-# Iterate over a large result in batches of 1000 rows instead of building one big list
-for row in frappe.db.sql(
-    "select name from `tabEmail Queue` where status = %s",
-    "Sent", as_dict=True, as_iterator=True
-):
-    process(row.name)
+# Iterate over a large result without loading it all into memory. as_iterator alone is not
+# enough: the normal cursor still buffers the whole result in the client. Process everything
+# inside the `with` block; process() must not run queries on this connection.
+with frappe.db.unbuffered_cursor():
+    for row in frappe.db.sql(
+        "select name from `tabEmail Queue` where status = %s",
+        "Sent", as_dict=True, as_iterator=True
+    ):
+        process(row.name)
 ```
 
 ### 6.7 Query Optimization
@@ -648,7 +651,7 @@ A cached value is shared by all users: cache only data that every caller may see
 
 - **Value cache**: `frappe.db.get_value(..., cache=True)` and `get_single_value` remember the result for the rest of the request
 - **Indexing**: add indexes on frequently filtered columns via the field's **Index** setting or `frappe.db.add_index`
-- **Streaming**: `frappe.db.sql(..., as_iterator=True)` fetches large result sets in batches of 1000 rows
+- **Streaming**: `frappe.db.sql(..., as_iterator=True)` inside `with frappe.db.unbuffered_cursor():` reads large result sets without holding them in memory
 - **Explain plan**: `frappe.db.sql(..., explain=True)` prints the EXPLAIN output of the query
 
 ### 6.8 Query Builder (`frappe.qb`)

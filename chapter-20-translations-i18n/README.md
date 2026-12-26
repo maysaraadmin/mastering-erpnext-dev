@@ -57,6 +57,7 @@ Always use the real English text as the source string. Do not invent keys such a
 **Python:**
 
 ```python
+import frappe
 from frappe import _
 
 def validate(doc, method):
@@ -170,6 +171,8 @@ bench --site mysite update-translations ar untranslated_ar.txt translated_ar.txt
 
 This writes the pairs into `apps/my_app/my_app/translations/ar.csv`, which remains the source of truth.
 
+> **Commit `ar.csv` before this step.** The command rewrites the whole file from the strings it finds in the code. It drops rows whose source string it does not find, and rows with a **context** (the third column, §20.3): those are lost or get the translation without context. Compare with `git diff` afterwards and put such rows back by hand.
+
 **Step 4: Clear cache**
 
 ```bash
@@ -186,7 +189,7 @@ bench --site mysite clear-cache
 |--------|--------------|
 | Edit a `.csv` translation file | `bench --site mysite clear-cache` then refresh browser |
 | Add or change a JS file that goes through the bundler | `bench build --app my_app` (or let `bench watch` rebuild it) — needed for the code change itself, not for the translation |
-| Add `_()` to a Python file | Just refresh browser |
+| Add `_()` to a Python file | `bench start` reloads by itself, then refresh browser; in production run `bench restart` |
 | Add `_()` to a Jinja template | Just refresh browser |
 
 ---

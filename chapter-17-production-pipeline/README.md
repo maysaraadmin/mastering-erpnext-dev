@@ -202,8 +202,8 @@ the backups, or they cannot be restored. Restore with `--encryption-key`.
 
 ```bash
 bench --site <site-name> restore /path/to/database.sql.gz \
-    --with-public-files /path/to/files.tar \
-    --with-private-files /path/to/private-files.tar
+    --with-public-files /path/to/files.tgz \
+    --with-private-files /path/to/private-files.tgz    # .tar if made without --compress
 bench --site <site-name> migrate
 ```
 

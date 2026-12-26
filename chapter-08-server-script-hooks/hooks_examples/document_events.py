@@ -116,7 +116,9 @@ def on_sales_order_trash(doc, method):
 	Use this to clean up related records or log the deletion.
 	Note: doc.name is still available here.
 	"""
-	# Archive or log the deletion for audit purposes
+	# Frappe already keeps the full document in Deleted Document. This adds a line to the
+	# activity feed; its reference fields are cleared after the deletion, so the subject
+	# must name the document.
 	frappe.get_doc({
 		'doctype': 'Activity Log',
 		'subject': _('Sales Order {0} deleted').format(doc.name),

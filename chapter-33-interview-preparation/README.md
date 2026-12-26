@@ -536,7 +536,7 @@ def execute(filters=None):
     return columns, data
 ```
 
-**Query Reports:** a Report document with Report Type "Query Report" and a single SQL `SELECT` in its Query field. Only System Managers can write them, and they do not apply user permissions per row, so restrict them by role.
+**Query Reports:** a Report document with Report Type "Query Report" and a single SQL `SELECT` in its Query field. Writing one on a site needs the Script Manager role. User Permissions filter the result only on the Link columns it contains, so a restricted user can still see rows if the linked column is missing: restrict the report by role.
 
 **Report Builder:** created by users from the list view of a DocType (Report view); no code, respects permissions.
 

@@ -251,8 +251,8 @@ and only for data where a short period of staleness is acceptable.
 
 #### Three rules
 
-1. **Everything that changes the result must be in the key.** If the result depends on the user (anything from `frappe.get_list`, anything filtered by permissions), use `@redis_cache(user=True)` or do not cache it. A shared key for permission-filtered data shows one user's records to another.
-2. **Decide how the entry is invalidated before you add it.** Either a TTL that the business accepts, or an explicit `clear_cache()` / `delete_value()` in the `on_update` of the specific DocType that feeds it. Do not register a `"*"` doc event that scans keys on every save.
+1. **Everything that changes the result must be in the key.** If the result depends on the user (anything from `frappe.get_list`, anything filtered by permissions), pass the user as an argument of the function (`def get_summary(company, user)`), or do not cache it. A shared key for permission-filtered data shows one user's records to another.
+2. **Decide how the entry is invalidated before you add it.** Either a TTL that the business accepts, or an explicit `clear_cache()` / `delete_value()` in the `on_update` of the specific DocType that feeds it. Do not register a `"*"` doc event that scans keys on every save. `@redis_cache(user=True)` also keeps a copy per user, but on v15 `clear_cache()` does not remove those copies: use it only where expiry by TTL is enough.
 3. **Cache results, not requests.** Cache the expensive computation; keep permission checks outside the cached function.
 
 ### 16.5 Background Jobs
@@ -479,7 +479,7 @@ then trim.
 2. Invalidate it when its source data changes.
 
 - **Starting state:** a function that aggregates over a DocType you own and takes at least one argument.
-- **Acceptance criteria:** the second call with the same argument issues no SQL (check in the Recorder or with `frappe.db.sql` debug output); saving a source document makes the next call return the new value; a test covers both; if the result depends on the user, the cache is per user.
+- **Acceptance criteria:** the second call with the same argument issues no SQL (check in the Recorder or with `frappe.db.sql` debug output); saving a source document makes the next call return the new value; a test covers both; if the result depends on the user, the user is an argument of the function (`clear_cache()` does not clear `user=True` entries).
 
 ### Exercise 16.3: Move Work to the Background
 

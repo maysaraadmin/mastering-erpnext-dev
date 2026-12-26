@@ -651,8 +651,10 @@ def after_migrate():
     set_app_logo()
 
 def set_app_logo():
-    app_logo = frappe.get_hooks("app_logo_url")[-1]
-    frappe.db.set_single_value("Navbar Settings", "app_logo", app_logo)
+    # after_migrate runs on every update: do not overwrite a logo the customer has chosen
+    if not frappe.db.get_single_value("Navbar Settings", "app_logo"):
+        app_logo = frappe.get_hooks("app_logo_url")[-1]
+        frappe.db.set_single_value("Navbar Settings", "app_logo", app_logo)
 
 def set_system_settings():
     settings = frappe.get_doc("System Settings")
@@ -677,6 +679,7 @@ your_app/
 ├── modules.txt              # Module definitions
 ├── patches.txt              # Database patches
 ├── api/
+│   ├── __init__.py
 │   └── v1/
 │       ├── __init__.py
 │       ├── auth.py
@@ -689,6 +692,7 @@ your_app/
 ├── translations/
 │   └── ar.csv               # Arabic translations
 ├── utils/
+│   ├── __init__.py
 │   └── install.py           # Installation utilities
 └── www/                     # Web pages
 ```
@@ -815,6 +819,8 @@ apps/your_app/your_app/new_module_name/doctype/your_doctype/your_doctype.json
 
 The `"module"` value must be **Title Case** (e.g., `"Parent Attachments"`), while the folder name is `snake_case` (e.g., `parent_attachments`).
 
+Reports, pages, workspaces, print formats, dashboards, notifications and web forms in the module carry the same `"module"` field in their own `.json` files. Find what is left with `grep -rn '"module": "Old Module Name"' apps/your_app`.
+
 #### Step 4: Update `modules.txt`
 
 ```
@@ -865,9 +871,9 @@ Create an app with `bench new-app`, add a second module to `modules.txt`, instal
 
 **Starting state:** the app from Exercise 3.1 with an empty `doc_events` and `scheduler_events`.
 
-Add a `validate` handler for ToDo that rejects an empty description, a `daily` scheduler job that logs the number of open ToDos, and a `doctype_js` script for ToDo.
+Add a `validate` handler for ToDo that rejects a description shorter than 10 characters (`frappe.utils.strip_html` removes the editor's markup; an *empty* description is already stopped by the mandatory check, before your code runs), a `daily` scheduler job that logs the number of open ToDos, and a `doctype_js` script for ToDo.
 
-**Done when:** saving an empty ToDo shows your error message, `bench --site dev.local execute <app>.tasks.<job>` writes a line to the log, and the browser console shows your script running on the ToDo form.
+**Done when:** saving a ToDo with the description "short" shows your error message, `bench --site dev.local execute <app>.tasks.<job>` writes a line to the log (`info` lines are dropped at the default log level; see `set_log_level` in Chapter 14), and the browser console shows your script running on the ToDo form.
 
 ### Exercise 3.3: Manage Database Changes
 

@@ -14,7 +14,7 @@ By the end of this chapter, you will master:
 
 ## 📚 Chapter Topics
 
-### 8.1 Understanding Frappe's API Architecture
+### 45.1 Understanding Frappe's API Architecture
 
 Every HTTP request enters through `frappe/app.py`. Requests under `/api/` are routed by `frappe/api`; calls to `/api/method/<dotted.path>` end up in `frappe/handler.py`, which refuses any function that is not decorated with `@frappe.whitelist()` and enforces the HTTP methods the decorator allows. On unsafe HTTP methods (POST, PUT, PATCH, DELETE) Frappe commits the database transaction when the request succeeds and rolls it back when an exception escapes, so you do not call `frappe.db.commit()` or `frappe.db.rollback()` yourself inside an API method.
 
@@ -34,7 +34,7 @@ Working with a DocType (CRUD)? → REST (/api/resource/DocType)
 Custom logic / calculations? → RPC (/api/method/function_name)
 ```
 
-The REST endpoints apply the DocType's role permissions and User Permissions for the calling user. RPC methods apply **nothing** automatically: a whitelisted function is callable by every logged-in user, and any permission check is your job (see 8.3).
+The REST endpoints apply the DocType's role permissions and User Permissions for the calling user. RPC methods apply **nothing** automatically: a whitelisted function is callable by every logged-in user, and any permission check is your job (see 45.3).
 
 #### API Versioning
 
@@ -45,7 +45,7 @@ The REST endpoints apply the DocType's role permissions and User Permissions for
 
 V1 returns REST results under `data` and RPC results under `message`. V2 (v15+) returns both under `data`, and reports failures as an `errors` list. On v14 only V1 exists.
 
-### 8.2 Authentication
+### 45.2 Authentication
 
 ```bash
 # API Key (recommended for integrations)
@@ -66,7 +66,7 @@ curl -H "Authorization: Bearer <access_token>" \
 
 API keys belong to a User, so a token request runs with exactly that user's roles and User Permissions. Create a dedicated user with the narrowest roles for each integration.
 
-### 8.3 Building Whitelisted Methods
+### 45.3 Building Whitelisted Methods
 
 ```python
 import frappe
@@ -86,13 +86,14 @@ def get_customer_summary(customer):
 
 # Restrict to POST only
 @frappe.whitelist(methods=["POST"])
-def create_order(customer, items):
+def create_order(customer, items, delivery_date):
     # Arguments sent as form data arrive as JSON strings; parse_json accepts both
     items = frappe.parse_json(items)
 
     order = frappe.get_doc({
         "doctype": "Sales Order",
         "customer": customer,
+        "delivery_date": delivery_date,  # mandatory for a normal Sales Order
         "items": items
     })
     order.insert()  # insert() checks the user's create permission
@@ -100,6 +101,7 @@ def create_order(customer, items):
 
 # Allow guest access (public endpoints)
 @frappe.whitelist(allow_guest=True)
+@rate_limit(limit=60, seconds=60)
 def get_public_catalog():
     # frappe.get_all ignores permissions. That is intended here (public data),
     # so expose only the fields a guest is allowed to see.
@@ -124,7 +126,7 @@ def send_otp(mobile):
 - Never use `ignore_permissions=True` on data that came from the request.
 - Report errors with `frappe.throw()`. The exception rolls the transaction back and sets the HTTP status: `frappe.ValidationError` → 417, `frappe.PermissionError` → 403, `frappe.DoesNotExistError` → 404.
 
-### 8.4 Consuming APIs
+### 45.4 Consuming APIs
 
 #### From JavaScript
 
@@ -202,7 +204,7 @@ client = FrappeClient("https://erp.example.com", "api_key", "api_secret")
 customers = client.get_list("Customer", filters={"disabled": 0}, fields=["name", "customer_name"])
 ```
 
-### 8.5 Integration Request — Logging External API Calls
+### 45.5 Integration Request — Logging External API Calls
 
 `Integration Request` is a core DocType for logging outbound and inbound API calls. Its status moves from `Queued` to `Completed` or `Failed`, and it can link to the document that triggered the call, which gives you an audit trail for payment gateways, messaging services and webhooks.
 
@@ -271,7 +273,7 @@ frappe.db.delete(table, filters=(
 ))
 ```
 
-### 8.6 Webhooks — Push vs Pull
+### 45.6 Webhooks — Push vs Pull
 
 Webhooks are the push counterpart to REST APIs. Instead of polling for changes, the sender POSTs data to your endpoint when an event occurs.
 
@@ -392,7 +394,7 @@ def send_order_webhook(order_name):
         frappe.log_error(title="ERP Webhook failed", message=frappe.get_traceback())
 ```
 
-### 8.7 Clean Architecture for APIs
+### 45.7 Clean Architecture for APIs
 
 Separate HTTP handling from business logic so your services can be reused from background jobs, scheduled tasks, and other APIs.
 
@@ -451,7 +453,7 @@ class OrderService:
                 )
 ```
 
-### 8.8 Responses, Pagination and Caching
+### 45.8 Responses, Pagination and Caching
 
 ```python
 import frappe
@@ -463,12 +465,14 @@ def get_customer(customer_id):
     # A missing customer raises DoesNotExistError (HTTP 404) by itself.
     doc = frappe.get_doc("Customer", customer_id)
     doc.check_permission("read")
+    # as_dict() returns every field; first drop those above the user's permlevel
+    doc.apply_fieldlevel_read_permissions()
     return doc.as_dict()
 
 # Pagination
 @frappe.whitelist()
 def list_customers(page=1, page_size=20):
-    page, page_size = int(page), min(int(page_size), 100)
+    page, page_size = max(int(page), 1), min(max(int(page_size), 1), 100)
     start = (page - 1) * page_size
 
     # get_list applies role permissions and User Permissions; get_all would not.
@@ -508,7 +512,7 @@ Use the `get_value` / `set_value` / `delete_value` methods of `frappe.cache()`: 
 
 To return a non-default HTTP status without raising, set `frappe.local.response.http_status_code = <code>` before returning.
 
-### 8.9 CORS and Rate Limiting
+### 45.9 CORS and Rate Limiting
 
 Allow browser calls from other origins in `site_config.json`:
 
@@ -549,7 +553,7 @@ When the limit is exceeded, the decorator raises `frappe.RateLimitExceededError`
 
 ### Exercise 45.2: Implement Caching Strategy
 
-**Start from:** the `get_dashboard_stats` method in 8.8.
+**Start from:** the `get_dashboard_stats` method in 45.8.
 **Build:** invalidation, so the cached value is dropped when a Sales Order is submitted or cancelled (a `doc_events` entry in `hooks.py` that calls `frappe.cache().delete_value`).
 **Done when:** two calls in a row run the count queries once (check with `bench --site <site> console` or the Recorder); submitting a Sales Order makes the next call return the new count without waiting 300 seconds.
 

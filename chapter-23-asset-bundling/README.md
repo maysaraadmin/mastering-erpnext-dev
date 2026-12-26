@@ -191,8 +191,12 @@ To keep heavy code off pages that do not need it, leave the bundle out of `hooks
 
 ```javascript
 // your_app/public/js/reports.bundle.js is built but not in app_include_js
-frappe.require("reports.bundle.js", () => {
-    your_app.reports.show_chart(frm);
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        frm.add_custom_button(__("Show Chart"), () => {
+            frappe.require("reports.bundle.js", () => your_app.reports.show_chart(frm));
+        });
+    },
 });
 ```
 
@@ -222,8 +226,8 @@ import "./templates/item_card.html";
 ```html
 <!-- your_app/public/js/templates/item_card.html -->
 <div class="item-card">
-    <h4>{{ item_name }}</h4>
-    <p>{{ description }}</p>
+    <h4>{{ frappe.utils.escape_html(item_name) }}</h4>
+    <p>{{ frappe.utils.escape_html(description) }}</p>
 </div>
 ```
 
@@ -233,6 +237,8 @@ The build registers the file as `frappe.templates["item_card"]`. Render it with:
 const html = frappe.render_template("item_card", { item_name: "Widget", description: "A widget" });
 $(container).html(html);
 ```
+
+These templates look like Jinja but are JavaScript, and `{{ }}` inserts the value as raw HTML. Escape everything a user can type, as above.
 
 ### npm packages
 

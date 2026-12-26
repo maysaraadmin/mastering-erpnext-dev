@@ -430,7 +430,8 @@ A CI job does what you do locally: create a bench, install the app on a fresh si
 
 ```bash
 pip install frappe-bench
-bench init --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
+# Without --frappe-branch you get the development branch, which does not match ERPNext v15
+bench init --frappe-branch version-15 --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
 cd ~/frappe-bench
 
 bench get-app erpnext --branch version-15      # only if your app requires ERPNext
