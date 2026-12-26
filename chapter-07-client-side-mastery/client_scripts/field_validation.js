@@ -10,7 +10,9 @@
  */
 
 // Example 1: Email Validation
-frappe.ui.form.on('Customer', {
+// Lead, not Customer: on Customer the email and mobile number are read-only
+// (they come from the primary contact), so nobody can type into them.
+frappe.ui.form.on('Lead', {
 	email_id: function(frm) {
 		if (frm.doc.email_id) {
 			if (!validate_email(frm.doc.email_id)) {
@@ -27,7 +29,7 @@ function validate_email(email) {
 }
 
 // Example 2: Phone Number Validation
-frappe.ui.form.on('Customer', {
+frappe.ui.form.on('Lead', {
 	mobile_no: function(frm) {
 		if (frm.doc.mobile_no) {
 			let cleaned = clean_phone_number(frm.doc.mobile_no);
@@ -128,7 +130,7 @@ frappe.ui.form.on('Sales Order', {
 });
 
 // Example 6: Duplicate Check
-frappe.ui.form.on('Customer', {
+frappe.ui.form.on('Lead', {
 	email_id: function(frm) {
 		if (frm.doc.email_id && frm.is_new()) {
 			check_duplicate_email(frm);
@@ -140,7 +142,7 @@ function check_duplicate_email(frm) {
 	frappe.call({
 		method: 'frappe.client.get_list',
 		args: {
-			doctype: 'Customer',
+			doctype: 'Lead',
 			filters: {
 				email_id: frm.doc.email_id
 			},
@@ -150,7 +152,7 @@ function check_duplicate_email(frm) {
 			if (r.message && r.message.length > 0) {
 				frappe.msgprint({
 					title: __('Duplicate Email'),
-					message: __('A customer with this email already exists: {0}', [r.message[0].name]),
+					message: __('A lead with this email already exists: {0}', [r.message[0].name]),
 					indicator: 'orange'
 				});
 			}

@@ -27,7 +27,8 @@ frappe.ui.form.on('Sales Order', {
 	
 	// Triggered when form is loaded for the first time
 	onload: function(frm) {
-		// Set default filters for link fields
+		// Set default filters for link fields. On a new Sales Order, ERPNext replaces
+		// this one with its own; see Example 2 in dynamic_ui.js
 		frm.set_query('customer', function() {
 			return {
 				filters: {

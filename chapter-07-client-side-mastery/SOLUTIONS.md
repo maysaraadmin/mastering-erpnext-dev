@@ -137,15 +137,12 @@ frappe.ui.form.on("Service Request", {
             );
         });
     },
-
-    parts_remove(frm) {
-        set_total(frm);
-    },
 });
 
 frappe.ui.form.on("Service Request Part", {
     qty: set_amount,
     rate: set_amount,
+    parts_remove: set_total,
 });
 
 function set_amount(frm, cdt, cdn) {
@@ -160,6 +157,6 @@ function set_total(frm) {
 ```
 
 - **The button appears once** because Frappe clears custom buttons before each `refresh`. Adding it in `onload` would make it disappear after the first save.
-- **`parts_remove`** belongs to the parent DocType's handlers here; `<table field>_remove` also works when registered on the child DocType.
+- **`parts_remove`** is named after the table field, but it must be registered on the *child* DocType. Registered on Service Request, it never runs, and the total keeps the removed row until the next save.
 - **The controller calculates the totals again** (Exercise 7.1). The client's sums are only for display while typing.
 - **The `<b>test</b>` check** fails without `escape_html`: the note would be bold in the intro. The read-only Small Text field already shows it as text.
