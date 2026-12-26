@@ -200,7 +200,7 @@ LOCK_KEY = "daily_report_running"
 
 def generate_daily_sales_report():
     cache = frappe.cache()
-    if cache.get_value(LOCK_KEY):
+    if cache.get_value(LOCK_KEY, expires=True):
         frappe.logger().info("Daily report already running, skipping")
         return
 

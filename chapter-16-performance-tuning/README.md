@@ -214,7 +214,7 @@ SQL does not clear it; call `frappe.clear_document_cache(doctype, name)` afterwa
 ```python
 cache = frappe.cache()
 
-rates = cache.get_value("myapp:exchange_rates")
+rates = cache.get_value("myapp:exchange_rates", expires=True)
 if rates is None:
 	rates = fetch_rates()
 	cache.set_value("myapp:exchange_rates", rates, expires_in_sec=3600)
@@ -225,6 +225,10 @@ cache.delete_value("myapp:exchange_rates")
 Use `set_value` / `get_value` / `delete_value`. They add the site prefix and serialise
 the value. The lower-level `set` / `get` are raw Redis commands: no site prefix, no
 `expires_in_sec` argument.
+
+Read a key that has an expiry with `expires=True`. Without it, Frappe also keeps the result
+of `get_value`, even "nothing found", in memory until the request, job or console session
+ends. A second read in the same session would then return `None` although Redis has the value.
 
 #### Caching a function
 

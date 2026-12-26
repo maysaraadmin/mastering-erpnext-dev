@@ -606,7 +606,7 @@ If you need manual control, use the wrapper's own methods, which serialise value
 
 ```python
 key = f"sales_summary::{customer}"
-summary = frappe.cache().get_value(key)
+summary = frappe.cache().get_value(key, expires=True)
 if summary is None:
     summary = compute_summary(customer)
     frappe.cache().set_value(key, summary, expires_in_sec=1800)

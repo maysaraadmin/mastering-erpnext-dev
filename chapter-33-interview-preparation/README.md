@@ -450,7 +450,7 @@ frappe.db.bulk_insert(
 ```python
 def get_customer_rates():
     cache_key = "my_app:customer_rates"
-    rates = frappe.cache().get_value(cache_key)
+    rates = frappe.cache().get_value(cache_key, expires=True)
     if rates is None:
         rates = compute_customer_rates()
         frappe.cache().set_value(cache_key, rates, expires_in_sec=3600)
