@@ -151,6 +151,8 @@ def totals_by_company(from_date, to_date):
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a fresh site with ERPNext and the setup wizard completed. **Task:** create a group company and two subsidiaries whose charts are based on the group's. **Done when:** the Company tree shows both subsidiaries under the group, and each has its own `Debtors - <abbr>` account.
 2. **Starting state:** the three companies from exercise 1 and a user with the Accounts User role. **Task:** restrict the user to one subsidiary. **Done when:** logged in as that user, the Sales Invoice list shows only that company's invoices and creating one for the other company is refused.
 3. **Starting state:** the two subsidiaries from exercise 1. **Task:** set up internal parties and a shared price list, and sell one item from the first to the second. **Done when:** a submitted Sales Order in the first company and a Purchase Order in the second reference each other.

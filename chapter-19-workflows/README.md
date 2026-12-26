@@ -309,6 +309,8 @@ Workflows add a business process layer on top of Frappe's document submission sy
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 19.1 — Two-level approval.**
 Starting state: a submittable DocType with a currency field and no workflow; three users with three different roles.
 Acceptance criteria:

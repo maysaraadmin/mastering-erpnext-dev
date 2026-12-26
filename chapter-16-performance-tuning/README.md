@@ -464,6 +464,8 @@ then trim.
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 16.1: Find and Fix an N+1
 
 1. Record a slow list or report with the Recorder.

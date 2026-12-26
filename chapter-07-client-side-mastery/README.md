@@ -743,6 +743,8 @@ frappe.ui.form.on("Employee", {
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 7.1: Form Event Handling
 
 **Starting state:** a custom DocType "Service Request" (fields: `customer` Link, `request_type` Select "Repair/Installation", `visit_date` Date, `serial_no` Data) with an empty `service_request.js`.

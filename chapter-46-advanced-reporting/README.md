@@ -553,6 +553,8 @@ Access via: Report → top-right menu (⋮) → Print.
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 46.1: Build a Script Report
 
 **Start from:** a site with ERPNext and at least 20 submitted Sales Orders across 3+ customers; a new Script Report "Customer Order Summary" created in your app (Is Standard = Yes).

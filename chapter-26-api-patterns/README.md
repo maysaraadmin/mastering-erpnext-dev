@@ -744,6 +744,8 @@ frappe.web_form.validate = () => {
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 26.1 — Close the hole.**
 Starting state: this endpoint, on a site with two users who each own some ToDo records:
 ```python

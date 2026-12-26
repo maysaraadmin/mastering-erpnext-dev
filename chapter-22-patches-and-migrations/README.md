@@ -301,6 +301,8 @@ def safe_migrate(source_data):
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 22.1 — Pick the section.**
 Starting state: a DocType with a `Data` field `old_code`; the next release adds a `Link` field `category` that must be filled from `old_code`, and a second DocType is being renamed.
 Acceptance criteria:

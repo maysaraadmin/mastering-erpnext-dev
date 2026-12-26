@@ -135,6 +135,8 @@ bench --site erp.example.com restore /path/to/backup.sql.gz \
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** a development bench with one site and `developer_mode` off. **Task:** try to add a field to a standard DocType of your own app from the UI, then turn `developer_mode` on and repeat. **Done when:** you can explain the error in the first attempt and show the changed JSON file in `git status` after the second.
 2. **Starting state:** a fresh Ubuntu VM with a working bench and site. **Task:** convert it to production. **Done when:** `sudo supervisorctl status` lists the web, worker and schedule processes as RUNNING and the site answers on port 80 without `bench start`.
 3. **Starting state:** the production bench from exercise 2 and a small change committed in your app. **Task:** deploy the change using the steps in 37.4. **Done when:** the change is live, a backup taken before the deploy exists in `sites/<site>/private/backups/`, and maintenance mode is off.

@@ -519,6 +519,8 @@ frappe.get_doc("Ticket", name)        # Help desk app
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 1.1: Analyze a Simple DocType
 
 **Starting state:** a working bench with a site in developer mode (Chapter 2) and a `bench --site <site> console` session.

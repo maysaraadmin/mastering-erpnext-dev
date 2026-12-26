@@ -480,6 +480,8 @@ frappe.ui.form.on('Sales Order Item', {
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 4.1: Create a Master DocType
 
 **Starting state:** a custom app installed on a developer-mode site, with no DocTypes.

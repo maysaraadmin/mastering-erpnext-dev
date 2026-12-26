@@ -307,6 +307,8 @@ In order: is `bench watch` running (development) or did you run `bench build` (p
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 23.1 — Your first bundle.**
 Starting state: an app with two plain script files in `public/js/` listed individually in `app_include_js` by `/assets/...` path.
 Acceptance criteria:

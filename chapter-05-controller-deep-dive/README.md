@@ -893,6 +893,8 @@ def close_task(task_name):
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 5.1: Complete Controller Implementation
 
 **Starting state:** a custom submittable DocType "Tracked Asset" (fields as in `projects/asset_management/`) with an empty controller class.

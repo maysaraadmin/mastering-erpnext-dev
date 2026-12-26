@@ -162,6 +162,8 @@ If you would rather not operate any of this, Frappe Cloud is the managed hosting
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 1. **Starting state:** Docker installed, this repository checked out. **Task:** start ERPNext with `pwd.yml` and log in. **Done when:** `docker compose -f pwd.yml ps` shows the backend, frontend, websocket, queue and scheduler containers running, and you can name which of them would have to be stopped to stop scheduled jobs only.
 2. **Starting state:** the setup from 44.3 running and a small custom app in a Git repository. **Task:** build an image containing your app and switch the deployment to it. **Done when:** `docker compose -p frappe exec backend bench --site <site> list-apps` lists your app.
 3. **Starting state:** the service table in 44.1. **Task:** for a deployment on two application servers, write down where the database, Redis and the `sites` volume live and what happens to each if one server is lost. **Done when:** no single server failure loses uploaded files or queued jobs in your design.

@@ -542,6 +542,8 @@ bench --site {site_name} install-app commit
 
 ## Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 **Exercise 29.1 — Ship a customization.**
 Starting state: on a development site, by hand, one Custom Field and one Property Setter on Customer; an empty custom app.
 Acceptance criteria:

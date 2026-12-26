@@ -434,6 +434,8 @@ class TestCustomJinjaFilters(FrappeTestCase):
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 10.1: Build a Complete Custom Print Format
 
 **Start from:** a site with ERPNext, one submitted Sales Invoice with at least two items and one tax row, and the files `print_format_templates/sales_invoice.html` + `css/invoice_styles.css` from this chapter.

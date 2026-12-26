@@ -452,6 +452,8 @@ Keep linting (`flake8`, `black --check`) as a separate CI step; it needs no benc
 
 ## 🛠️ Practical Exercises
 
+Try each exercise yourself first, then compare with the [solutions](SOLUTIONS.md).
+
 ### Exercise 15.1: Test an Untested Rule
 
 **Start from:** `tests/test_tracked_asset.py` copied into the Asset Management app and passing. The controller's `validate_dates` rejects a `commissioning_date` earlier than `purchase_date`, and nothing tests it.
