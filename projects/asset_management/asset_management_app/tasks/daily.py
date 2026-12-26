@@ -6,6 +6,10 @@ Daily scheduled tasks for Asset Management
 import frappe
 from frappe.utils import today, add_days, getdate
 
+from asset_management_app.asset_management.doctype.asset_assignment.asset_assignment import (
+	update_asset_from_assignments,
+)
+
 def check_maintenance_due():
 	"""Check for assets with maintenance due and send notifications"""
 	from frappe.utils import add_days
@@ -16,13 +20,13 @@ def check_maintenance_due():
 			am.name,
 			am.asset,
 			a.asset_name,
-			am.next_maintenance_date,
+			am.maintenance_date,
 			am.maintenance_type
 		FROM `tabTracked Asset Maintenance` am
 		INNER JOIN `tabTracked Asset` a ON a.name = am.asset
-		WHERE am.next_maintenance_date <= %s
-		AND am.next_maintenance_date >= %s
-		AND am.maintenance_status != 'Completed'
+		WHERE am.maintenance_date <= %s
+		AND am.maintenance_date >= %s
+		AND am.maintenance_status IN ('Scheduled', 'In Progress')
 	""", (add_days(today(), 7), today()), as_dict=1)
 	
 	if maintenance_due:
@@ -38,6 +42,20 @@ def check_maintenance_due():
 				subject='Asset Maintenance Due',
 				message=get_maintenance_notification_html(maintenance_due)
 			)
+
+def release_returned_assets():
+	"""Make assets available again once their assignment has ended"""
+	assets = frappe.db.sql_list("""
+		SELECT DISTINCT a.name
+		FROM `tabTracked Asset` a
+		INNER JOIN `tabAsset Assignment` aa ON aa.asset = a.name AND aa.employee = a.custodian
+		WHERE a.status = 'In Use'
+		AND aa.docstatus = 1
+		AND aa.to_date < %s
+	""", today())
+
+	for asset in assets:
+		update_asset_from_assignments(asset)
 
 def update_asset_values():
 	"""Update current values for all assets based on depreciation"""
@@ -73,7 +91,7 @@ def get_maintenance_notification_html(maintenance_list):
 			<td>{item.asset}</td>
 			<td>{item.asset_name}</td>
 			<td>{item.maintenance_type}</td>
-			<td>{item.next_maintenance_date}</td>
+			<td>{item.maintenance_date}</td>
 		</tr>
 		"""
 	

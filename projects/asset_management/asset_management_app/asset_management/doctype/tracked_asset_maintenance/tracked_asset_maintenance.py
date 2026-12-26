@@ -44,11 +44,34 @@ class TrackedAssetMaintenance(Document):
 		"""After save operations"""
 		if self.maintenance_status == "Completed":
 			self.update_asset_maintenance_date()
-	
+			if self.has_value_changed("maintenance_status"):
+				self.schedule_next_maintenance()
+
+	def schedule_next_maintenance(self):
+		"""Create the next job, unless one of the same type is already open"""
+		if not self.next_maintenance_date or frappe.db.exists('Tracked Asset Maintenance', {
+			'asset': self.asset,
+			'maintenance_type': self.maintenance_type,
+			'maintenance_status': ['in', ['Scheduled', 'In Progress']],
+		}):
+			return
+
+		frappe.get_doc({
+			'doctype': 'Tracked Asset Maintenance',
+			'asset': self.asset,
+			'maintenance_type': self.maintenance_type,
+			'maintenance_status': 'Scheduled',
+			'maintenance_date': self.next_maintenance_date,
+		}).insert()
+
 	def update_asset_maintenance_date(self):
 		"""Update last maintenance date on asset"""
-		frappe.db.set_value('Tracked Asset', self.asset, 
-			'last_maintenance_date', self.maintenance_date)
+		# max(): saving an older job again must not move the date back
+		frappe.db.set_value('Tracked Asset', self.asset, 'last_maintenance_date', frappe.db.get_value(
+			'Tracked Asset Maintenance',
+			{'asset': self.asset, 'maintenance_status': 'Completed'},
+			'max(maintenance_date)',
+		))
 
 @frappe.whitelist()
 def get_maintenance_due():
@@ -61,10 +84,10 @@ def get_maintenance_due():
 			a.name as asset,
 			a.asset_name,
 			a.asset_category,
-			am.next_maintenance_date
+			am.maintenance_date
 		FROM `tabTracked Asset` a
-		LEFT JOIN `tabTracked Asset Maintenance` am ON am.asset = a.name
-		WHERE am.next_maintenance_date <= %s
-		AND am.maintenance_status != 'Completed'
-		ORDER BY am.next_maintenance_date
+		INNER JOIN `tabTracked Asset Maintenance` am ON am.asset = a.name
+		WHERE am.maintenance_date <= %s
+		AND am.maintenance_status IN ('Scheduled', 'In Progress')
+		ORDER BY am.maintenance_date
 	""", add_days(today(), 7), as_dict=1)

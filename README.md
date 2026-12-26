@@ -108,12 +108,17 @@ Tests for the apps are in [chapter-15-automated-testing/tests](chapter-15-automa
 ### On an existing bench
 
 ```bash
+# bench can only fetch an app that is its own Git repository, in a folder named after the app
+cp -r /path/to/mastering-erpnext-dev/projects/asset_management ~/asset_management_app
+cd ~/asset_management_app
+git init && git add . && git commit -m "Initial commit"
+
 cd ~/frappe-bench
-bench get-app /path/to/mastering-erpnext-dev/projects/asset_management
+bench get-app ~/asset_management_app
 bench --site your-site.local install-app asset_management_app
 ```
 
-The site must already have ERPNext installed. Repeat for the other two folders.
+The site must already have ERPNext installed. Repeat for the other two folders, using the app names from the table above.
 
 ### With Docker
 

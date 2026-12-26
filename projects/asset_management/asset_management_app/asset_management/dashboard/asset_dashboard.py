@@ -7,6 +7,10 @@ Real-time asset tracking dashboard (Asset Management project)
 import frappe
 from frappe.utils import flt, getdate, today
 
+from asset_management_app.asset_management.doctype.tracked_asset.tracked_asset import (
+	get_accumulated_depreciation,
+)
+
 @frappe.whitelist()
 def get_dashboard_data():
 	"""Get comprehensive dashboard data"""
@@ -80,8 +84,8 @@ def get_maintenance_due_count():
 	count = frappe.db.sql("""
 		SELECT COUNT(DISTINCT asset)
 		FROM `tabTracked Asset Maintenance`
-		WHERE next_maintenance_date <= %s
-		AND maintenance_status != 'Completed'
+		WHERE maintenance_date <= %s
+		AND maintenance_status IN ('Scheduled', 'In Progress')
 	""", add_days(today(), 7))[0][0]
 	
 	return count or 0
@@ -89,16 +93,20 @@ def get_maintenance_due_count():
 def get_depreciation_trend():
 	"""Get depreciation trend for last 12 months"""
 	from frappe.utils import add_months
-	
+
+	assets = frappe.get_all('Tracked Asset',
+		filters={'docstatus': ['<', 2]},
+		fields=['purchase_amount', 'purchase_date', 'salvage_value', 'depreciation_method',
+			'useful_life', 'depreciation_rate', 'accumulated_depreciation']
+	)
 	data = []
 	for i in range(12, 0, -1):
 		month_date = getdate(add_months(today(), -i))
 		
-		total_depreciation = frappe.db.sql("""
-			SELECT SUM(accumulated_depreciation)
-			FROM `tabTracked Asset`
-			WHERE purchase_date <= %s
-		""", month_date)[0][0] or 0
+		total_depreciation = sum(
+			flt(get_accumulated_depreciation(asset, month_date))
+			for asset in assets if asset.purchase_date <= month_date
+		)
 		
 		data.append({
 			'month': month_date.strftime('%b %Y'),

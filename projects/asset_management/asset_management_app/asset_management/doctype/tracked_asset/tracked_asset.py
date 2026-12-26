@@ -36,17 +36,20 @@ class TrackedAsset(Document):
 	def validate(self):
 		"""Validate asset data"""
 		self.validate_dates()
-		# Check useful_life=0 BEFORE category inheritance overrides it
-		self._check_useful_life_before_category_inherit()
 		self.validate_category()
+		self.validate_useful_life()
 		self.validate_amounts()
 		self.validate_duplicate_serial()
 		self.validate_status_transition()
 		self.validate_location()
 		self.set_asset_name()
 
-	def _check_useful_life_before_category_inherit(self):
-		"""Raise early if useful_life is explicitly 0 with Straight Line depreciation"""
+	def before_update_after_submit(self):
+		"""Status can still change after submit, when validate() does not run"""
+		self.validate_status_transition()
+
+	def validate_useful_life(self):
+		"""Straight Line needs a useful life, from the asset or its category"""
 		method = getattr(self, 'depreciation_method', None)
 		useful_life = flt(getattr(self, 'useful_life', None) or 0)
 		if method == 'Straight Line' and useful_life == 0 and getattr(self, 'purchase_amount', None):
@@ -130,41 +133,7 @@ class TrackedAsset(Document):
 
 	def _compute_depreciation(self):
 		"""Calculate accumulated depreciation"""
-		if not self.purchase_amount or not self.purchase_date:
-			return
-
-		purchase_amount = flt(self.purchase_amount)
-		salvage_value = flt(getattr(self, 'salvage_value', None) or 0)
-		# Depreciable amount is the portion of asset value that can be depreciated
-		# This excludes salvage value which is recovered at end of asset life
-		depreciable_amount = purchase_amount - salvage_value
-
-		method = getattr(self, 'depreciation_method', None)
-		useful_life = flt(getattr(self, 'useful_life', None) or 0)
-
-		if method == 'Straight Line' and useful_life > 0:
-			# Calculate days elapsed since asset purchase
-			days_since_purchase = (getdate(today()) - getdate(self.purchase_date)).days
-			# Annual depreciation is equal amount each year
-			annual_depreciation = depreciable_amount / useful_life
-			# Pro-rate for partial years based on days elapsed
-			raw = (annual_depreciation * days_since_purchase) / 365
-			# Cap at depreciable amount (never depreciate below salvage value)
-			self.accumulated_depreciation = min(raw, depreciable_amount)
-
-		elif method == 'Written Down Value':
-			rate = flt(getattr(self, 'depreciation_rate', None) or 0)
-			if rate > 0:
-				# Calculate fractional years for more precise WDV calculation
-				years = (getdate(today()) - getdate(self.purchase_date)).days / 365
-				# WDV formula: Current Value = Purchase Amount × (1 - rate/100)^years
-				# This creates exponential decay where depreciation amount decreases each year
-				current = purchase_amount * ((1 - rate / 100) ** years)
-				# Accumulated depreciation is the difference between original and current value
-				self.accumulated_depreciation = min(
-					purchase_amount - current,
-					purchase_amount  # never exceed purchase amount
-				)
+		self.accumulated_depreciation = get_accumulated_depreciation(self, today())
 
 	def _compute_current_value(self):
 		"""Calculate current asset value, floored at salvage_value"""
@@ -198,6 +167,32 @@ class TrackedAsset(Document):
 			""", {'category': self.asset_category})
 
 
+def get_accumulated_depreciation(asset, as_of):
+	"""
+	Depreciation accumulated by `as_of`. `asset` is a Tracked Asset document or a row with its fields.
+	Without a calculated method (e.g. Manual) the stored figure is returned unchanged.
+	"""
+	stored = asset.accumulated_depreciation
+	if not asset.purchase_amount or not asset.purchase_date:
+		return stored
+
+	purchase_amount = flt(asset.purchase_amount)
+	# Salvage value is recovered at the end of the asset's life, so it is not depreciated
+	depreciable_amount = purchase_amount - flt(asset.salvage_value)
+	days_since_purchase = (getdate(as_of) - getdate(asset.purchase_date)).days
+
+	if asset.depreciation_method == 'Straight Line' and flt(asset.useful_life) > 0:
+		annual_depreciation = depreciable_amount / flt(asset.useful_life)
+		return min(annual_depreciation * days_since_purchase / 365, depreciable_amount)
+
+	if asset.depreciation_method == 'Written Down Value' and flt(asset.depreciation_rate) > 0:
+		# WDV formula: Current Value = Purchase Amount × (1 - rate/100)^years
+		years = days_since_purchase / 365
+		return purchase_amount - purchase_amount * ((1 - flt(asset.depreciation_rate) / 100) ** years)
+
+	return stored
+
+
 @frappe.whitelist()
 def get_available_assets(asset_category=None):
 	"""Get list of available assets"""
@@ -218,16 +213,18 @@ def get_asset_utilization(asset_name, from_date, to_date):
 	assignments = frappe.get_all('Asset Assignment',
 		filters={
 			'asset': asset_name,
-			'from_date': ['<=', to_date],
-			'to_date': ['>=', from_date]
+			'docstatus': 1,
+			'from_date': ['<=', to_date]
 		},
+		# no end date means the assignment is still open
+		or_filters=[['to_date', 'is', 'not set'], ['to_date', '>=', from_date]],
 		fields=['from_date', 'to_date']
 	)
 	total_days = (getdate(to_date) - getdate(from_date)).days + 1
 	utilized_days = 0
 	for a in assignments:
 		start = max(getdate(from_date), getdate(a.from_date))
-		end = min(getdate(to_date), getdate(a.to_date))
+		end = min(getdate(to_date), getdate(a.to_date or to_date))
 		utilized_days += (end - start).days + 1
 	return {
 		'total_days': total_days,
