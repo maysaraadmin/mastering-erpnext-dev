@@ -209,7 +209,7 @@ class ORMExamples:
         cache = frappe.cache()
 
         def open_todo_count():
-            cached = cache.get_value(key)
+            cached = cache.get_value(key, expires=True)
             if cached is not None:
                 return cached, True
             value = frappe.db.count("ToDo", {"status": "Open"})

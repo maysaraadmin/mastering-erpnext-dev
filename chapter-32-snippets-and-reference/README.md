@@ -280,7 +280,7 @@ def process_orders(customer, from_date):
 # v15+: frappe.cache is an attribute. On v14 write frappe.cache().set_value(...);
 # the call form frappe.cache() still works on v15.
 frappe.cache.set_value("my_key", {"data": "value"}, expires_in_sec=300)
-cached = frappe.cache.get_value("my_key")
+cached = frappe.cache.get_value("my_key", expires=True)
 frappe.cache.delete_value("my_key")
 
 # Hash keyed by user

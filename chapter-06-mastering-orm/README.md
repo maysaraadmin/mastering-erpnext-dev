@@ -622,7 +622,7 @@ def optimized_query_3():
 def get_customer_summary(customer_id):
     cache_key = f"customer_summary::{customer_id}"
 
-    cached_data = frappe.cache().get_value(cache_key)
+    cached_data = frappe.cache().get_value(cache_key, expires=True)
     if cached_data is not None:
         return cached_data
 

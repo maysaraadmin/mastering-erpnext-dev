@@ -13,11 +13,11 @@
 **Solution**:
 ```python
 # Works on v14 and v15
-value = frappe.cache().get_value(key)
+value = frappe.cache().get_value(key, expires=True)  # expires=True: the key has an expiry
 frappe.cache().set_value(key, value, expires_in_sec=3600)
 
 # v15+ only
-value = frappe.cache.get_value(key)
+value = frappe.cache.get_value(key, expires=True)
 ```
 
 Use `get_value` / `set_value` rather than the raw Redis methods: they add the site prefix to the key and serialise the value for you.
